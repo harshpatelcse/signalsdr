@@ -44,8 +44,26 @@ async def discover_and_verify_leads_job(
     await update_job_status(job_id, "RUNNING", processed_items=0, total_items=limit)
     try:
         byok = await get_workspace_byok(workspace_id)
+        pool = get_pool()
+        business_summary: Dict[str, Any] = {}
+        async with pool.acquire() as conn:
+            bp_row = await conn.fetchrow(
+                """
+                SELECT bp.business_summary
+                FROM campaigns c
+                JOIN business_profiles bp ON bp.id = c.business_profile_id
+                WHERE c.id = $1::uuid AND c.workspace_id = $2::uuid
+                """,
+                campaign_id,
+                workspace_id,
+            )
+            if bp_row and bp_row["business_summary"]:
+                raw_bs = bp_row["business_summary"]
+                business_summary = json.loads(raw_bs) if isinstance(raw_bs, str) else dict(raw_bs)
+
         discovery = await discover_leads_hybrid(
             icp_blueprint=icp_blueprint,
+            business_summary=business_summary,
             byok_keys=byok,
             seed_domains=seed_domains,
             limit=limit,
@@ -54,7 +72,6 @@ async def discover_and_verify_leads_job(
         emails = [l["email"] for l in raw_leads]
         verification_map = await verify_email_batch(emails, concurrency=10) if emails else {}
 
-        pool = get_pool()
         inserted = 0
         skipped_suppressed = 0
         skipped_invalid = 0

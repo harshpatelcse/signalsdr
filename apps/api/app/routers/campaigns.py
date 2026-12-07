@@ -18,6 +18,7 @@ from app.services.llm_router import (
     generate_personalized_sequence_for_lead,
 )
 from app.services.verifier import verify_email_batch
+from app.workers.q_mail_io import dispatch_due_emails
 from app.workers.shared import compute_next_window_time
 
 router = APIRouter(prefix="/campaigns", tags=["Campaigns & Sequencer"])
@@ -296,7 +297,7 @@ async def discover_campaign_leads(
     async with get_db_connection(auth.workspace_id) as conn:
         row = await conn.fetchrow(
             """
-            SELECT c.id, bp.icp_blueprint, bp.is_icp_locked
+            SELECT c.id, bp.icp_blueprint, bp.is_icp_locked, bp.business_summary
             FROM campaigns c
             JOIN business_profiles bp ON bp.id = c.business_profile_id
             WHERE c.id = $1::uuid AND c.workspace_id = $2::uuid
@@ -309,6 +310,11 @@ async def discover_campaign_leads(
         icp = json.loads(row["icp_blueprint"]) if isinstance(row["icp_blueprint"], str) else (row["icp_blueprint"] or {})
         if not icp:
             raise HTTPException(status_code=400, detail="Lock an ICP Blueprint before discovering leads.")
+        business_summary = (
+            json.loads(row["business_summary"])
+            if isinstance(row["business_summary"], str)
+            else (row["business_summary"] or {})
+        )
 
         ws = await conn.fetchrow("SELECT byok_keys_encrypted FROM workspaces WHERE id = $1::uuid", auth.workspace_id)
         byok = vault.decrypt_dict(ws["byok_keys_encrypted"]) if ws and ws["byok_keys_encrypted"] else {}
@@ -343,6 +349,7 @@ async def discover_campaign_leads(
     # Immediate hybrid execution for snappy UX
     discovery = await discover_leads_hybrid(
         icp_blueprint=icp,
+        business_summary=business_summary,
         byok_keys=byok,
         seed_domains=payload.seed_domains,
         limit=payload.limit,
@@ -1124,4 +1131,24 @@ async def get_campaign_metrics(campaign_id: str, auth: AuthContext = Depends(get
             }
             for r in inbox_breakdown
         ],
+    }
+
+
+@router.post("/{campaign_id}/process-queue")
+async def process_campaign_queue(campaign_id: str, auth: AuthContext = Depends(get_current_auth)):
+    """Triggers immediate due-email dispatch respecting send windows, locks, and daily caps."""
+    async with get_db_connection(auth.workspace_id) as conn:
+        camp = await conn.fetchrow(
+            "SELECT id, status FROM campaigns WHERE id = $1::uuid AND workspace_id = $2::uuid",
+            campaign_id,
+            auth.workspace_id,
+        )
+        if not camp:
+            raise HTTPException(status_code=404, detail="Campaign not found")
+
+    result = await dispatch_due_emails({})
+    return {
+        "campaign_id": campaign_id,
+        "status": "processed",
+        **result,
     }

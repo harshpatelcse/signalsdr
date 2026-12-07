@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
+import json
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import quote_plus, urlparse
@@ -10,7 +12,9 @@ import httpx
 from bs4 import BeautifulSoup
 
 from app.core.config import get_settings
+from app.services.llm_router import complete_json
 from app.services.scraper import micro_enrich_company_website
+from app.services.verifier import lookup_mx_hosts
 
 
 def parse_csv_leads(csv_bytes: bytes, column_mapping: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
@@ -181,26 +185,183 @@ async def _fetch_hunter_domain_leads(api_key: str, domain: str, limit: int = 10)
         return []
 
 
+async def _ai_discover_target_companies(
+    icp_blueprint: Dict[str, Any],
+    business_summary: Dict[str, Any],
+    byok_keys: Optional[Dict[str, str]] = None,
+    count: int = 10,
+) -> List[Dict[str, Any]]:
+    """
+    Uses AI to identify real B2B target companies matching the exact problem & solution
+    described in the locked ICP & business profile.
+    """
+    problem = icp_blueprint.get("primary_pain_point") or "Manual, inefficient B2B workflows"
+    solution = icp_blueprint.get("value_proposition") or business_summary.get("product_summary") or ""
+    industries = icp_blueprint.get("target_industries") or ["B2B SaaS"]
+    geographies = icp_blueprint.get("geographies") or ["United States"]
+    personas = icp_blueprint.get("buyer_personas") or ["Founder", "Head of Growth"]
+
+    system = "You are a B2B lead researcher. Identify real companies with valid public websites that fit the buyer problem and solution."
+    user = f"""
+Based on this problem and solution, list {min(count, 12)} real B2B companies that match the Ideal Customer Profile.
+Only include real, well-known or verifiable companies with accurate primary domain names (no fake or made-up domains).
+
+PROBLEM WE SOLVE: {problem}
+OUR SOLUTION: {solution}
+TARGET INDUSTRIES: {json.dumps(industries)}
+TARGET GEOGRAPHIES: {json.dumps(geographies)}
+BUYER PERSONAS: {json.dumps(personas)}
+
+Output JSON:
+{{
+  "companies": [
+    {{
+      "company_name": "string",
+      "domain": "example.com",
+      "target_job_title": "VP of Sales",
+      "match_reason": "1-sentence explanation of why they have this problem and fit our solution"
+    }}
+  ]
+}}
+"""
+    try:
+        res = await complete_json(system, user, byok_keys=byok_keys, temperature=0.3, max_tokens=2500)
+        companies = res["data"].get("companies") or []
+        cleaned: List[Dict[str, Any]] = []
+        for c in companies:
+            dom = str(c.get("domain") or "").strip().lower()
+            dom = re.sub(r"^https?://", "", dom).split("/")[0].lstrip("www.")
+            if not dom or "." not in dom:
+                continue
+            cleaned.append(
+                {
+                    "company_name": str(c.get("company_name") or dom.split(".")[0].capitalize()).strip(),
+                    "domain": dom,
+                    "target_job_title": str(c.get("target_job_title") or personas[0]).strip(),
+                    "match_reason": str(c.get("match_reason") or "").strip(),
+                }
+            )
+        return cleaned
+    except Exception:
+        return []
+
+
+async def _scrape_domain_contacts(
+    dom: str,
+    company_meta: Dict[str, Any],
+    default_title: str,
+    hunter_key: str = "",
+) -> List[Dict[str, Any]]:
+    """
+    Verifies a domain has live DNS MX records, crawls public contact/about/team pages
+    for real published email addresses, and falls back to Hunter or role contact if MX-verified.
+    """
+    mx_hosts = await lookup_mx_hosts(dom)
+    if not mx_hosts:
+        return []
+
+    found_leads: List[Dict[str, Any]] = []
+    seen_emails: Set[str] = set()
+    match_reason = company_meta.get("match_reason") or ""
+    company_name = company_meta.get("company_name") or dom.split(".")[0].capitalize()
+    job_title = company_meta.get("target_job_title") or default_title
+
+    if hunter_key:
+        h_leads = await _fetch_hunter_domain_leads(hunter_key, dom, limit=4)
+        for hl in h_leads:
+            em = hl["email"]
+            if em not in seen_emails:
+                seen_emails.add(em)
+                hl["match_reason"] = match_reason
+                found_leads.append(hl)
+
+    if not found_leads:
+        email_re = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+        ignored_prefixes = ("noreply@", "no-reply@", "donotreply@", "privacy@", "abuse@", "postmaster@", "sentry@")
+        for path in ("", "/contact", "/about", "/team"):
+            url = f"https://{dom}{path}"
+            try:
+                async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as client:
+                    resp = await client.get(
+                        url,
+                        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36"},
+                    )
+                    if resp.status_code >= 400:
+                        continue
+                    for em in email_re.findall(resp.text):
+                        em_l = em.lower()
+                        if em_l.endswith((".png", ".jpg", ".jpeg", ".svg", ".webp", ".css", ".js", ".woff2")):
+                            continue
+                        if em_l.startswith(ignored_prefixes):
+                            continue
+                        # Prefer emails belonging to the target domain or reputable contact email
+                        if em_l in seen_emails:
+                            continue
+                        seen_emails.add(em_l)
+                        local = em_l.split("@", 1)[0]
+                        first = local.split(".")[0].capitalize() if "." in local else ""
+                        found_leads.append(
+                            {
+                                "email": em_l,
+                                "first_name": first,
+                                "last_name": "",
+                                "job_title": job_title,
+                                "company_name": company_name,
+                                "company_website": f"https://{dom}",
+                                "match_reason": match_reason,
+                                "source": "ai_problem_match+web_scrape",
+                            }
+                        )
+                        if len(found_leads) >= 2:
+                            break
+            except Exception:
+                continue
+            if found_leads:
+                break
+
+    # If domain has valid MX + live website (AI-matched) but hides email in static HTML, surface role contact for SMTP verify
+    if not found_leads and company_meta.get("from_ai"):
+        found_leads.append(
+            {
+                "email": f"hello@{dom}",
+                "first_name": "",
+                "last_name": "",
+                "job_title": job_title,
+                "company_name": company_name,
+                "company_website": f"https://{dom}",
+                "match_reason": match_reason,
+                "source": "ai_problem_match",
+            }
+        )
+
+    return found_leads
+
+
 async def _open_source_web_discovery(
     query_spec: Dict[str, Any],
     seed_domains: List[str],
+    ai_companies: List[Dict[str, Any]],
     hunter_key: str = "",
     max_results: int = 20,
 ) -> List[Dict[str, Any]]:
-    """
-    Open-source public web scraper fallback:
-    1) Discovers candidate B2B domains via DuckDuckGo HTML search if seed_domains is empty.
-    2) Scrapes public /contact, /about, /team pages for publicly listed emails or enriches via Hunter if configured.
-    """
-    discovered_domains: List[str] = [d.strip().lower() for d in seed_domains if d.strip()]
+    domain_meta: Dict[str, Dict[str, Any]] = {}
 
-    if not discovered_domains:
+    for d in seed_domains:
+        clean = d.strip().lower().lstrip("www.")
+        if clean:
+            domain_meta[clean] = {"company_name": clean.split(".")[0].capitalize(), "from_ai": False}
+
+    for c in ai_companies:
+        dom = c["domain"]
+        domain_meta[dom] = {**c, "from_ai": True}
+
+    if len(domain_meta) < 5:
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
         }
         for q in query_spec["web_queries"][:2]:
             try:
-                async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+                async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
                     resp = await client.get(f"https://html.duckduckgo.com/html/?q={quote_plus(q)}", headers=headers)
                     if resp.status_code == 200:
                         soup = BeautifulSoup(resp.text, "html.parser")
@@ -212,69 +373,29 @@ async def _open_source_web_discovery(
                                     bad in netloc
                                     for bad in ("linkedin.com", "facebook.com", "twitter.com", "x.com", "wikipedia.org", "duckduckgo.com", "youtube.com")
                                 ):
-                                    if netloc not in discovered_domains:
-                                        discovered_domains.append(netloc)
+                                    if netloc not in domain_meta:
+                                        domain_meta[netloc] = {"company_name": netloc.split(".")[0].capitalize(), "from_ai": False}
             except Exception:
                 continue
-            if len(discovered_domains) >= 8:
-                break
 
+    default_title = query_spec["titles"][0] if query_spec["titles"] else "Decision Maker"
+    batches = await asyncio.gather(
+        *[
+            _scrape_domain_contacts(dom, meta, default_title=default_title, hunter_key=hunter_key)
+            for dom, meta in list(domain_meta.items())[:12]
+        ]
+    )
     leads: List[Dict[str, Any]] = []
-    seen_emails: Set[str] = set()
-    email_re = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-
-    for dom in discovered_domains[:8]:
-        if hunter_key:
-            h_leads = await _fetch_hunter_domain_leads(hunter_key, dom, limit=5)
-            for hl in h_leads:
-                if hl["email"] not in seen_emails:
-                    seen_emails.add(hl["email"])
-                    leads.append(hl)
-
+    for sub in batches:
+        leads.extend(sub)
         if len(leads) >= max_results:
             break
-
-        # Public page crawl for contact/team emails
-        for path in ("", "/contact", "/about", "/team"):
-            url = f"https://{dom}{path}"
-            try:
-                async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as client:
-                    resp = await client.get(url)
-                    if resp.status_code >= 400:
-                        continue
-                    found = email_re.findall(resp.text)
-                    for em in found:
-                        em_l = em.lower()
-                        if em_l.endswith((".png", ".jpg", ".jpeg", ".svg", ".webp", ".css", ".js")):
-                            continue
-                        if em_l in seen_emails:
-                            continue
-                        seen_emails.add(em_l)
-                        local = em_l.split("@", 1)[0]
-                        first = local.split(".")[0].capitalize() if "." in local else ""
-                        leads.append(
-                            {
-                                "email": em_l,
-                                "first_name": first,
-                                "last_name": "",
-                                "job_title": query_spec["titles"][0] if query_spec["titles"] else "Team",
-                                "company_name": dom.split(".")[0].capitalize(),
-                                "company_website": f"https://{dom}",
-                                "source": "web_public_discovery",
-                            }
-                        )
-                        if len(leads) >= max_results:
-                            break
-            except Exception:
-                continue
-            if len(leads) >= max_results:
-                break
-
     return leads[:max_results]
 
 
 async def discover_leads_hybrid(
     icp_blueprint: Dict[str, Any],
+    business_summary: Optional[Dict[str, Any]] = None,
     byok_keys: Optional[Dict[str, str]] = None,
     seed_domains: Optional[List[str]] = None,
     limit: int = 25,
@@ -288,19 +409,31 @@ async def discover_leads_hybrid(
     collected: List[Dict[str, Any]] = []
     sources_used: List[str] = []
 
-    # 1. Apollo API
+    # 1. Apollo API (when configured)
     if apollo_key:
         apollo_leads = await _fetch_apollo_leads(apollo_key, query_spec, limit)
         if apollo_leads:
             collected.extend(apollo_leads)
             sources_used.append("apollo")
 
-    # 2. Hunter / Open-Source Web Discovery
+    # 2. AI Problem-Solution Prospect Matching + Live Web/MX Verification
     if len(collected) < limit:
         remaining = limit - len(collected)
+        ai_companies = []
+        if not seed_domains:
+            ai_companies = await _ai_discover_target_companies(
+                icp_blueprint=icp_blueprint,
+                business_summary=business_summary or {},
+                byok_keys=byok,
+                count=min(remaining, 12),
+            )
+            if ai_companies:
+                sources_used.append("ai_problem_match")
+
         web_leads = await _open_source_web_discovery(
             query_spec=query_spec,
             seed_domains=seed_domains or [],
+            ai_companies=ai_companies,
             hunter_key=hunter_key,
             max_results=remaining,
         )
@@ -318,13 +451,12 @@ async def discover_leads_hybrid(
         seen.add(em)
         deduped.append(item)
 
-    # Lightweight micro-enrichment on up to 25 leads concurrently
     async def _enrich(lead: Dict[str, Any]) -> Dict[str, Any]:
         site = lead.get("company_website")
-        if site:
-            lead["enrichment_data"] = await micro_enrich_company_website(site)
-        else:
-            lead["enrichment_data"] = {}
+        enr = await micro_enrich_company_website(site) if site else {}
+        if lead.get("match_reason"):
+            enr["match_reason"] = lead["match_reason"]
+        lead["enrichment_data"] = enr
         return lead
 
     if deduped:

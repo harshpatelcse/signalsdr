@@ -1,0 +1,13 @@
+name: Keep Render API Awake
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping-health:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping SignalSDR Render Health Endpoint
+        run: curl -fsS --max-time 25 https://signalsdr-api.onrender.com/health

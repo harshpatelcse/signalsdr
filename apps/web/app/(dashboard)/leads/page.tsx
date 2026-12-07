@@ -414,6 +414,14 @@ export default function LeadsPage() {
                       <td className="px-6 py-3.5">
                         <p className="font-medium text-slate-800">{l.company_name || "—"}</p>
                         <p className="text-xs text-slate-500">{l.job_title || "—"}</p>
+                        {l.enrichment_data?.match_reason && (
+                          <p
+                            className="mt-0.5 max-w-[240px] truncate text-[11px] font-medium text-blue-600"
+                            title={l.enrichment_data.match_reason}
+                          >
+                            Fit: {l.enrichment_data.match_reason}
+                          </p>
+                        )}
                       </td>
                       <td className="px-6 py-3.5">
                         <div className="space-y-1">
@@ -509,7 +517,17 @@ export default function LeadsPage() {
             </div>
 
             <div className="space-y-2 text-xs">
-              <span className="font-semibold uppercase tracking-wider text-slate-400">
+              {selectedLead.enrichment_data?.match_reason && (
+                <div className="space-y-1">
+                  <span className="font-semibold uppercase tracking-wider text-blue-600">
+                    Problem &rarr; Solution AI Fit
+                  </span>
+                  <p className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 leading-relaxed text-slate-800">
+                    {selectedLead.enrichment_data.match_reason}
+                  </p>
+                </div>
+              )}
+              <span className="block font-semibold uppercase tracking-wider text-slate-400">
                 Micro-Enrichment Context
               </span>
               <p className="rounded-xl border border-slate-200 bg-white p-3 leading-relaxed text-slate-700">

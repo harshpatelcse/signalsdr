@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Rocket,
   Save,
+  Send,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -59,6 +60,7 @@ export default function CampaignStudioPage() {
   const [saving, setSaving] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [launching, setLaunching] = useState(false);
+  const [processingQueue, setProcessingQueue] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
 
@@ -197,6 +199,25 @@ export default function CampaignStudioPage() {
       setFeedback(`Campaign status updated to ${next}.`);
     } catch (err: any) {
       setError(err.message);
+    }
+  }
+
+  async function handleProcessQueue() {
+    setProcessingQueue(true);
+    setError("");
+    setFeedback("");
+    try {
+      const res = await apiRequest<any>(`/api/v1/campaigns/${campaignId}/process-queue`, {
+        method: "POST",
+      });
+      setFeedback(
+        `Queue run complete: ${res.sent ?? 0} sent, ${res.deferred ?? 0} deferred to next window, ${res.cancelled ?? 0} suppressed/stopped.`
+      );
+      await loadAll();
+    } catch (err: any) {
+      setError(err.message || "Failed to process due queue.");
+    } finally {
+      setProcessingQueue(false);
     }
   }
 
@@ -568,6 +589,26 @@ export default function CampaignStudioPage() {
         </div>
       ) : (
         <div className="space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-900">
+                Automation Queue &amp; Delivery Metrics
+              </h2>
+              <p className="text-xs text-slate-500">
+                Interval dispatcher runs automatically every 60s across active subdomain inboxes.
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={handleProcessQueue}
+              disabled={processingQueue}
+            >
+              {processingQueue ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+              Process Due Queue Now
+            </Button>
+          </div>
+
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
             {[
               { label: "Sent", val: metricsData?.metrics?.sent || 0 },

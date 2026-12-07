@@ -226,3 +226,28 @@ async def test_dns_checker_evaluates_spf_dkim_dmarc():
     assert report["dkim"] == "PASS"
     assert report["dmarc"] == "PASS"
     assert report["overall"] == "PASS"
+
+
+@pytest.mark.asyncio
+async def test_complete_json_repairs_malformed_llm_output(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-key")
+    from app.core.config import get_settings
+
+    get_settings.cache_clear()
+
+    malformed = """Here is the JSON you requested:
+```json
+{
+  "company": "Acme "Cloud" Inc",
+  "questions": ["Who is your buyer?", "What pain do you solve?",],
+}
+```"""
+
+    async def fake_openrouter(candidate, messages, temperature, max_tokens):
+        return malformed
+
+    with patch("app.services.llm_router._call_openrouter_direct", side_effect=fake_openrouter):
+        res = await complete_json("sys", "usr")
+    assert res["data"]["questions"][0] == "Who is your buyer?"
+    assert len(res["data"]["questions"]) == 2
+    get_settings.cache_clear()

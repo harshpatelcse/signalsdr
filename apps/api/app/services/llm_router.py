@@ -12,6 +12,7 @@ os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 
 import httpx
 import litellm
+from json_repair import repair_json
 
 logger = logging.getLogger("signalsdr.llm")
 
@@ -70,12 +71,19 @@ def _extract_json_block(raw: str) -> Any:
         obj_start = cleaned.find("{")
         arr_start = cleaned.find("[")
         starts = [i for i in (obj_start, arr_start) if i != -1]
-        if not starts:
-            raise
-        start = min(starts)
-        end = max(cleaned.rfind("}"), cleaned.rfind("]"))
-        if end > start:
-            return json.loads(cleaned[start : end + 1], strict=False)
+        if starts:
+            start = min(starts)
+            end = max(cleaned.rfind("}"), cleaned.rfind("]"))
+            snippet = cleaned[start : end + 1] if end > start else cleaned[start:]
+            try:
+                return json.loads(snippet, strict=False)
+            except json.JSONDecodeError:
+                repaired = repair_json(snippet, return_objects=True)
+                if isinstance(repaired, (dict, list)) and repaired:
+                    return repaired
+        repaired_full = repair_json(cleaned, return_objects=True)
+        if isinstance(repaired_full, (dict, list)) and repaired_full:
+            return repaired_full
         raise
 
 
@@ -269,22 +277,26 @@ async def _call_openrouter_direct(
         # Prevent free reasoning models from exhausting max_tokens before emitting JSON
         payload["reasoning"] = {"effort": "low"}
 
-    async with httpx.AsyncClient(timeout=25.0) as client:
-        resp = await client.post("https://openrouter.ai/api/v1/chat/completions", headers=headers, json=payload)
-        if resp.status_code in (429, 500, 502, 503, 504):
-            raise RuntimeError(f"OpenRouter HTTP {resp.status_code}: {resp.text[:200]}")
-        resp.raise_for_status()
-        data = resp.json()
-        if data.get("error"):
-            err = data["error"]
-            code = err.get("code")
-            msg = err.get("message") or str(err)
-            raise RuntimeError(f"OpenRouter error {code}: {msg[:200]}")
-        choices = data.get("choices") or []
-        content = ((choices[0].get("message") or {}).get("content") or "").strip() if choices else ""
-        if not content:
-            raise ValueError(f"{candidate.provider_id} returned empty completion content")
-        return content
+    async with httpx.AsyncClient(timeout=18.0) as client:
+        for attempt in range(2 if model_id.startswith("stealth/") else 1):
+            resp = await client.post("https://openrouter.ai/api/v1/chat/completions", headers=headers, json=payload)
+            if resp.status_code in (429, 500, 502, 503, 504):
+                raise RuntimeError(f"OpenRouter HTTP {resp.status_code}: {resp.text[:200]}")
+            resp.raise_for_status()
+            data = resp.json()
+            if data.get("error"):
+                err = data["error"]
+                code = err.get("code")
+                msg = err.get("message") or str(err)
+                raise RuntimeError(f"OpenRouter error {code}: {msg[:200]}")
+            choices = data.get("choices") or []
+            content = ((choices[0].get("message") or {}).get("content") or "").strip() if choices else ""
+            if content:
+                return content
+            if attempt == 0 and model_id.startswith("stealth/"):
+                await asyncio.sleep(0.2)
+                continue
+        raise ValueError(f"{candidate.provider_id} returned empty completion content")
 
 
 async def _call_single_provider(
@@ -421,8 +433,8 @@ async def complete_json(
     max_tokens: int = 3500,
 ) -> Dict[str, Any]:
     messages = [
-        {"role": "system", "content": system_prompt + "\nReturn valid JSON only. No markdown commentary."},
-        {"role": "user", "content": user_prompt},
+        {"role": "system", "content": "Return valid JSON only. No markdown commentary."},
+        {"role": "user", "content": f"{system_prompt}\n\n{user_prompt}"},
     ]
     res = await complete_text(
         messages=messages,

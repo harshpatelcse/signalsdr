@@ -6,12 +6,13 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, EmailStr, Field
 
+from app.core.config import get_settings
 from app.core.crypto import vault
 from app.core.database import get_db_connection
 from app.core.redis_client import get_daily_sent_count
 from app.core.security import AuthContext, get_current_auth
 from app.services.dns_checker import check_domain_dns_health
-from app.services.mailer import verify_smtp_imap_login
+from app.services.mailer import send_smtp_email, verify_smtp_imap_login
 from app.workers.q_mail_io import sync_single_inbox
 
 router = APIRouter(prefix="/inboxes", tags=["Subdomain Inboxes & DNS"])
@@ -38,6 +39,12 @@ class UpdateInboxRequest(BaseModel):
     min_gap_seconds: Optional[int] = Field(default=None, ge=30, le=3600)
     health_status: Optional[str] = Field(default=None, pattern="^(ACTIVE|PAUSED)$")
     dkim_selector: Optional[str] = Field(default=None, max_length=64)
+
+
+class TestSendRequest(BaseModel):
+    to_email: EmailStr
+    subject: Optional[str] = Field(default="SignalSDR Subdomain Deliverability Test", max_length=255)
+    body_text: Optional[str] = Field(default=None, max_length=2000)
 
 
 async def _serialize_inbox(row: Any, conn: Any) -> Dict[str, Any]:
@@ -233,6 +240,51 @@ async def manual_sync_replies(inbox_id: str, auth: AuthContext = Depends(get_cur
         return result
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"IMAP sync failed: {exc}") from exc
+
+
+@router.post("/{inbox_id}/test-send")
+async def send_test_email(
+    inbox_id: str,
+    payload: TestSendRequest,
+    auth: AuthContext = Depends(get_current_auth),
+):
+    """Sends a real SMTP verification email from the selected subdomain inbox."""
+    async with get_db_connection(auth.workspace_id) as conn:
+        row = await conn.fetchrow(
+            "SELECT * FROM email_accounts WHERE id = $1::uuid AND workspace_id = $2::uuid",
+            inbox_id,
+            auth.workspace_id,
+        )
+        if not row:
+            raise HTTPException(status_code=404, detail="Inbox not found")
+
+    creds = vault.decrypt_dict(row["credentials_encrypted"])
+    settings = get_settings()
+    body = payload.body_text or (
+        f"Hello,\n\nThis is a live SMTP deliverability test sent from {row['email']} "
+        f"via SignalSDR ({row['smtp_host']}:{row['smtp_port']}).\n\nEverything is authenticated and ready for outreach."
+    )
+    try:
+        msg_id = await send_smtp_email(
+            smtp_host=row["smtp_host"],
+            smtp_port=int(row["smtp_port"]),
+            username=creds.get("username") or row["email"],
+            password=creds.get("password") or "",
+            from_email=row["email"],
+            sender_name=row["sender_name"],
+            to_email=str(payload.to_email),
+            subject=payload.subject or "SignalSDR Subdomain Deliverability Test",
+            body_text=body,
+            unsubscribe_url=f"{settings.FRONTEND_URL.rstrip('/')}/unsubscribe/test",
+        )
+        return {
+            "status": "sent",
+            "inbox_email": row["email"],
+            "to_email": str(payload.to_email),
+            "message_id": msg_id,
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"SMTP test send failed: {exc}") from exc
 
 
 @router.delete("/{inbox_id}", status_code=status.HTTP_204_NO_CONTENT)

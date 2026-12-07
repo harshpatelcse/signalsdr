@@ -8,6 +8,7 @@ import {
   Pause,
   Play,
   RefreshCw,
+  Send,
   ShieldCheck,
   Trash2,
 } from "lucide-react";
@@ -27,6 +28,8 @@ export default function InboxesPage() {
   const [inboxes, setInboxes] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState(false);
+  const [testingInboxId, setTestingInboxId] = useState<string | null>(null);
+  const [testTargetMap, setTestTargetMap] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
 
@@ -128,6 +131,28 @@ export default function InboxesPage() {
   async function handleDelete(id: string) {
     await apiRequest(`/api/v1/inboxes/${id}`, { method: "DELETE" });
     await refreshInboxes();
+  }
+
+  async function handleTestSend(id: string) {
+    const toEmail = (testTargetMap[id] || "").trim();
+    if (!toEmail) {
+      setError("Enter a recipient email address to send a test message.");
+      return;
+    }
+    setTestingInboxId(id);
+    setError("");
+    setFeedback("");
+    try {
+      const res = await apiRequest<any>(`/api/v1/inboxes/${id}/test-send`, {
+        method: "POST",
+        body: JSON.stringify({ to_email: toEmail }),
+      });
+      setFeedback(`Test email sent from ${res.inbox_email} to ${res.to_email} (Message-ID: ${res.message_id}).`);
+    } catch (err: any) {
+      setError(err.message || "SMTP test send failed.");
+    } finally {
+      setTestingInboxId(null);
+    }
   }
 
   function dnsBadge(label: string, status: string) {
@@ -357,6 +382,33 @@ export default function InboxesPage() {
                       style={{ width: `${Math.min((box.sent_today / Math.max(box.daily_limit, 1)) * 100, 100)}%` }}
                     />
                   </div>
+                </div>
+
+                {/* Live Test Send */}
+                <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-slate-100">
+                  <Input
+                    type="email"
+                    placeholder="Send test email to verify SMTP delivery..."
+                    value={testTargetMap[box.id] || ""}
+                    onChange={(e) =>
+                      setTestTargetMap((prev) => ({ ...prev, [box.id]: e.target.value }))
+                    }
+                    className="h-8 text-xs"
+                  />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleTestSend(box.id)}
+                    disabled={testingInboxId === box.id}
+                    className="shrink-0"
+                  >
+                    {testingInboxId === box.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5" />
+                    )}
+                    Send Test
+                  </Button>
                 </div>
 
                 {/* Actions */}
