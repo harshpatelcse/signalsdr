@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   Ban,
   CheckCircle2,
@@ -474,92 +475,102 @@ export default function LeadsPage() {
       </Card>
 
       {/* Prospect Micro-Enrichment Modal */}
-      {selectedLead && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#14121B]/70 p-4 backdrop-blur-xs"
-          onClick={() => setSelectedLead(null)}
-        >
-          <div
-            className="w-full max-w-lg rounded-3xl border-2 border-[#14121B] bg-white p-6 shadow-[8px_8px_0px_#14121B] space-y-4"
-            onClick={(e) => e.stopPropagation()}
+      <AnimatePresence>
+        {selectedLead && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#14121B]/70 p-4 backdrop-blur-xs"
+            onClick={() => setSelectedLead(null)}
           >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 className="font-display text-lg font-extrabold text-[#14121B]">
-                  {selectedLead.first_name || selectedLead.last_name
-                    ? `${selectedLead.first_name} ${selectedLead.last_name}`.trim()
-                    : selectedLead.email}
-                </h3>
-                <p className="font-mono text-xs text-[#4D4A5E]">{selectedLead.email}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedLead(null)}
-                className="rounded-lg border-2 border-[#14121B] bg-[#FAF7F0] p-1.5 text-[#14121B] hover:bg-[#FFD22B] cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 rounded-2xl border-2 border-[#14121B]/15 bg-[#FAF7F0] p-3.5 text-xs">
-              <div>
-                <span className="text-[#635F75] font-semibold">Company</span>
-                <p className="font-bold text-[#14121B]">{selectedLead.company_name || "—"}</p>
-              </div>
-              <div>
-                <span className="text-[#635F75] font-semibold">Title</span>
-                <p className="font-bold text-[#14121B]">{selectedLead.job_title || "—"}</p>
-              </div>
-              <div>
-                <span className="text-[#635F75] font-semibold">Verification</span>
-                <p className="mt-0.5">{verBadge(selectedLead.verification_status)}</p>
-              </div>
-              <div>
-                <span className="text-[#635F75] font-semibold">Source</span>
-                <p className="font-mono font-semibold text-[#14121B]">{selectedLead.enrichment_data?.source || "—"}</p>
-              </div>
-            </div>
-
-            <div className="space-y-2 text-xs">
-              {selectedLead.enrichment_data?.match_reason && (
-                <div className="space-y-1">
-                  <span className="font-bold uppercase tracking-wider text-[#4B2BFF]">
-                    Problem &rarr; Solution AI Fit
-                  </span>
-                  <p className="rounded-xl border-2 border-[#14121B]/15 bg-[#EDE9FF] p-3 leading-relaxed font-medium text-[#14121B]">
-                    {selectedLead.enrichment_data.match_reason}
-                  </p>
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 8 }}
+              transition={{ type: "spring", stiffness: 360, damping: 28 }}
+              className="w-full max-w-lg rounded-3xl border-2 border-[#14121B] bg-white p-6 shadow-[8px_8px_0px_#14121B] space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-lg font-extrabold text-[#14121B]">
+                    {selectedLead.first_name || selectedLead.last_name
+                      ? `${selectedLead.first_name} ${selectedLead.last_name}`.trim()
+                      : selectedLead.email}
+                  </h3>
+                  <p className="font-mono text-xs text-[#4D4A5E]">{selectedLead.email}</p>
                 </div>
-              )}
-              <span className="block font-bold uppercase tracking-wider text-[#635F75]">
-                Micro-Enrichment Context
-              </span>
-              <p className="rounded-xl border-2 border-[#14121B]/15 bg-white p-3 leading-relaxed text-[#4D4A5E]">
-                {selectedLead.enrichment_data?.company_summary ||
-                  selectedLead.enrichment_data?.meta_description ||
-                  selectedLead.enrichment_data?.headline ||
-                  "No website micro-enrichment captured yet."}
-              </p>
-              {selectedLead.enrichment_data?.verification_reason && (
-                <p className="text-[11px] text-[#635F75]">
-                  MX/SMTP Check: {selectedLead.enrichment_data.verification_reason}
-                </p>
-              )}
-              {selectedLead.company_website && (
-                <a
-                  href={selectedLead.company_website}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 font-bold text-[#4B2BFF] hover:text-[#D8310E] hover:underline"
+                <button
+                  type="button"
+                  onClick={() => setSelectedLead(null)}
+                  className="rounded-lg border-2 border-[#14121B] bg-[#FAF7F0] p-1.5 text-[#14121B] hover:bg-[#FFD22B] cursor-pointer"
                 >
-                  Open {selectedLead.company_website}
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 rounded-2xl border-2 border-[#14121B]/15 bg-[#FAF7F0] p-3.5 text-xs">
+                <div>
+                  <span className="text-[#635F75] font-semibold">Company</span>
+                  <p className="font-bold text-[#14121B]">{selectedLead.company_name || "—"}</p>
+                </div>
+                <div>
+                  <span className="text-[#635F75] font-semibold">Title</span>
+                  <p className="font-bold text-[#14121B]">{selectedLead.job_title || "—"}</p>
+                </div>
+                <div>
+                  <span className="text-[#635F75] font-semibold">Verification</span>
+                  <p className="mt-0.5">{verBadge(selectedLead.verification_status)}</p>
+                </div>
+                <div>
+                  <span className="text-[#635F75] font-semibold">Source</span>
+                  <p className="font-mono font-semibold text-[#14121B]">{selectedLead.enrichment_data?.source || "—"}</p>
+                </div>
+              </div>
+
+              <div className="space-y-2 text-xs">
+                {selectedLead.enrichment_data?.match_reason && (
+                  <div className="space-y-1">
+                    <span className="font-bold uppercase tracking-wider text-[#4B2BFF]">
+                      Problem &rarr; Solution AI Fit
+                    </span>
+                    <p className="rounded-xl border-2 border-[#14121B]/15 bg-[#EDE9FF] p-3 leading-relaxed font-medium text-[#14121B]">
+                      {selectedLead.enrichment_data.match_reason}
+                    </p>
+                  </div>
+                )}
+                <span className="block font-bold uppercase tracking-wider text-[#635F75]">
+                  Micro-Enrichment Context
+                </span>
+                <p className="rounded-xl border-2 border-[#14121B]/15 bg-white p-3 leading-relaxed text-[#4D4A5E]">
+                  {selectedLead.enrichment_data?.company_summary ||
+                    selectedLead.enrichment_data?.meta_description ||
+                    selectedLead.enrichment_data?.headline ||
+                    "No website micro-enrichment captured yet."}
+                </p>
+                {selectedLead.enrichment_data?.verification_reason && (
+                  <p className="text-[11px] text-[#635F75]">
+                    MX/SMTP Check: {selectedLead.enrichment_data.verification_reason}
+                  </p>
+                )}
+                {selectedLead.company_website && (
+                  <a
+                    href={selectedLead.company_website}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 font-bold text-[#4B2BFF] hover:text-[#D8310E] hover:underline"
+                  >
+                    Open {selectedLead.company_website}
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

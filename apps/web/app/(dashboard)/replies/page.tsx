@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { motion } from "framer-motion";
 import { MailCheck, MessageSquareReply } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -50,20 +51,30 @@ export default function UnifiedRepliesPage() {
         </div>
 
         <div className="flex flex-wrap gap-2">
-          {["", "REPLY", "OOO", "UNSUBSCRIBE", "BOUNCE"].map((cls) => (
-            <button
-              key={cls || "ALL"}
-              type="button"
-              onClick={() => setFilterClass(cls)}
-              className={`rounded-xl border-2 border-[#14121B] px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
-                filterClass === cls
-                  ? "bg-[#14121B] text-[#FFD22B] shadow-[2px_2px_0px_#FF4D24]"
-                  : "bg-white text-[#14121B] hover:bg-[#FFF7D6]"
-              }`}
-            >
-              {cls || "All"}
-            </button>
-          ))}
+          {["", "REPLY", "OOO", "UNSUBSCRIBE", "BOUNCE"].map((cls) => {
+            const active = filterClass === cls;
+            return (
+              <button
+                key={cls || "ALL"}
+                type="button"
+                onClick={() => setFilterClass(cls)}
+                className={`relative rounded-xl border-2 border-[#14121B] px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                  active
+                    ? "text-[#FFD22B]"
+                    : "bg-white text-[#14121B] hover:bg-[#FFF7D6]"
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="replies-filter-pill"
+                    transition={{ type: "spring", stiffness: 360, damping: 28 }}
+                    className="absolute inset-0 rounded-[10px] bg-[#14121B]"
+                  />
+                )}
+                <span className="relative z-10">{cls || "All"}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 

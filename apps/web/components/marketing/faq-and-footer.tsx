@@ -1,12 +1,11 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import Link from "next/link";
 import * as Accordion from "@radix-ui/react-accordion";
-import { ArrowRight, ChevronDown, X } from "lucide-react";
-import { BrandLogo } from "@/components/brand-logo";
+import { ArrowRight, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { BRAND } from "@/lib/brand";
+import { SiteFooter } from "@/components/marketing/site-footer";
 import { trackEvent } from "@/lib/analytics";
 
 const FAQS = [
@@ -36,24 +35,7 @@ const FAQS = [
   },
 ];
 
-const LEGAL_COPY: Record<string, { title: string; body: string }> = {
-  privacy: {
-    title: "Privacy Policy",
-    body: "SignalSDR encrypts all SMTP/IMAP credentials and BYOK API keys at rest using AES-256-GCM. Prospect data and campaign analytics are strictly isolated per workspace via PostgreSQL Row-Level Security (RLS) and are never shared or sold to third-party data brokers.",
-  },
-  terms: {
-    title: "Terms of Service",
-    body: "Users are responsible for connecting properly authenticated subdomain inboxes and honoring opt-out requests. SignalSDR enforces daily per-inbox caps, mandatory DNS checks, and automatic bounce protection to maintain healthy sender ecosystems.",
-  },
-  antispam: {
-    title: "Anti-Spam & Compliance Policy",
-    body: "All outbound campaigns dispatched through SignalSDR include RFC-compliant List-Unsubscribe headers, an instant one-click opt-out link, automatic STOP reply suppression, and zero tolerance for deceptive headers or unverified bulk blasts.",
-  },
-};
-
 export function FaqAndFooter() {
-  const [legalModal, setLegalModal] = useState<keyof typeof LEGAL_COPY | null>(null);
-
   return (
     <>
       {/* Section 8: FAQ Accordion */}
@@ -110,7 +92,7 @@ export function FaqAndFooter() {
           <p className="mx-auto mt-4 max-w-xl text-base text-[#EAE6FF]">
             Drop your website URL, answer 5 smart questions, and start booking qualified B2B replies without burning your main domain.
           </p>
-          <div className="mt-8 flex justify-center">
+          <div className="mt-8 flex flex-wrap justify-center gap-3">
             <Button
               size="lg"
               asChild
@@ -121,97 +103,14 @@ export function FaqAndFooter() {
                 <ArrowRight className="h-4 w-4" strokeWidth={2.2} />
               </Link>
             </Button>
+            <Button size="lg" variant="outline" asChild>
+              <Link href="/guides">Browse Setup Guides</Link>
+            </Button>
           </div>
         </div>
       </section>
 
-      <footer className="border-t-2 border-[#14121B] bg-[#F3EDE0] py-14">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-10">
-            <div className="md:col-span-5 space-y-3">
-              <BrandLogo />
-              <p className="max-w-xs text-sm text-[#4D4A5E] leading-relaxed">
-                All-in-one autonomous B2B AI SDR built for deliverability-first founders, agencies, and lean sales teams.
-              </p>
-            </div>
-
-            <div className="md:col-span-7 grid grid-cols-2 sm:grid-cols-3 gap-8 text-sm">
-              <div>
-                <h4 className="font-display font-bold text-[#14121B]">Product</h4>
-                <ul className="mt-3 space-y-2.5 text-[#4D4A5E]">
-                  <li><a href="#how-it-works" className="hover:text-[#D8310E] font-medium">How It Works</a></li>
-                  <li><a href="#features" className="hover:text-[#D8310E] font-medium">Prompt Studio</a></li>
-                  <li><a href="#deliverability" className="hover:text-[#D8310E] font-medium">Deliverability</a></li>
-                  <li><a href="#pricing" className="hover:text-[#D8310E] font-medium">Pricing</a></li>
-                </ul>
-              </div>
-              <div>
-                <h4 className="font-display font-bold text-[#14121B]">Workspace</h4>
-                <ul className="mt-3 space-y-2.5 text-[#4D4A5E]">
-                  <li><Link href="/signup" className="hover:text-[#D8310E] font-medium">Create Account</Link></li>
-                  <li><Link href="/login" className="hover:text-[#D8310E] font-medium">Sign In</Link></li>
-                  <li><Link href="/onboarding" className="hover:text-[#D8310E] font-medium">ICP Interview</Link></li>
-                  <li><Link href="/inboxes" className="hover:text-[#D8310E] font-medium">DNS Checker</Link></li>
-                </ul>
-              </div>
-              <div>
-                <h4 className="font-display font-bold text-[#14121B]">Legal</h4>
-                <ul className="mt-3 space-y-2.5 text-[#4D4A5E]">
-                  <li>
-                    <button type="button" onClick={() => setLegalModal("privacy")} className="hover:text-[#D8310E] font-medium cursor-pointer">
-                      Privacy
-                    </button>
-                  </li>
-                  <li>
-                    <button type="button" onClick={() => setLegalModal("terms")} className="hover:text-[#D8310E] font-medium cursor-pointer">
-                      Terms
-                    </button>
-                  </li>
-                  <li>
-                    <button type="button" onClick={() => setLegalModal("antispam")} className="hover:text-[#D8310E] font-medium cursor-pointer">
-                      Anti-Spam Policy
-                    </button>
-                  </li>
-                </ul>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-10 border-t-2 border-[#14121B]/15 pt-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs font-medium text-[#4D4A5E]">
-            <p>&copy; {new Date().getFullYear()} {BRAND.name}. All rights reserved.</p>
-            <p>CAN-SPAM · GDPR · India DPDP 2023 Compliant Outbound Engine</p>
-          </div>
-        </div>
-      </footer>
-
-      {legalModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#14121B]/70 p-4 backdrop-blur-xs"
-          onClick={() => setLegalModal(null)}
-        >
-          <div
-            className="w-full max-w-lg rounded-3xl border-2 border-[#14121B] bg-[#FAF7F0] p-6 shadow-[8px_8px_0px_#14121B]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-extrabold text-[#14121B]">
-                {LEGAL_COPY[legalModal].title}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setLegalModal(null)}
-                className="rounded-lg border-2 border-[#14121B] bg-white p-1.5 text-[#14121B] hover:bg-[#FFD22B] cursor-pointer"
-                aria-label="Close modal"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="mt-3 text-sm leading-relaxed text-[#4D4A5E]">
-              {LEGAL_COPY[legalModal].body}
-            </p>
-          </div>
-        </div>
-      )}
+      <SiteFooter />
     </>
   );
 }

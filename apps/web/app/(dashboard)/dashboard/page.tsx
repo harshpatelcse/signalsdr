@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   ArrowRight,
   CheckCircle2,
@@ -44,6 +45,7 @@ const INITIAL_AUTO_STEPS: AutoStep[] = [
 
 export default function DashboardOverviewPage() {
   const router = useRouter();
+  const reduceMotion = useReducedMotion();
   const [loading, setLoading] = useState(true);
   const [campaigns, setCampaigns] = useState<any[]>([]);
   const [inboxes, setInboxes] = useState<any[]>([]);
@@ -256,12 +258,19 @@ export default function DashboardOverviewPage() {
                     key={tab.id}
                     type="button"
                     onClick={() => setInputMode(tab.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
-                      active ? "bg-[#14121B] text-[#FFD22B]" : "text-[#4D4A5E] hover:bg-[#FAF7F0] hover:text-[#14121B]"
+                    className={`relative inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                      active ? "text-[#FFD22B]" : "text-[#4D4A5E] hover:bg-[#FAF7F0] hover:text-[#14121B]"
                     }`}
                   >
-                    <Icon className="h-3.5 w-3.5" />
-                    {tab.label}
+                    {active && (
+                      <motion.span
+                        layoutId="autopilot-input-tab"
+                        transition={{ type: "spring", stiffness: 360, damping: 28 }}
+                        className="absolute inset-0 rounded-lg bg-[#14121B]"
+                      />
+                    )}
+                    <Icon className="relative z-10 h-3.5 w-3.5" />
+                    <span className="relative z-10">{tab.label}</span>
                   </button>
                 );
               })}
@@ -354,33 +363,41 @@ export default function DashboardOverviewPage() {
             </div>
           </form>
 
-          {(runningAutopilot || autopilotResult) && (
-            <div className="rounded-2xl border-2 border-[#14121B] bg-[#FAF7F0] p-4 space-y-2.5">
-              <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
-                {autoSteps.map((s) => (
-                  <div
-                    key={s.id}
-                    className={`flex items-center gap-2 rounded-xl border-2 px-2.5 py-2 text-xs font-bold ${
-                      s.status === "done"
-                        ? "border-[#14121B] bg-[#E2FCEF] text-[#055C42]"
-                        : s.status === "running"
-                        ? "border-[#14121B] bg-[#FFD22B] text-[#14121B]"
-                        : "border-[#14121B]/15 bg-white text-[#635F75]"
-                    }`}
-                  >
-                    {s.status === "done" ? (
-                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#055C42]" />
-                    ) : s.status === "running" ? (
-                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#14121B]" />
-                    ) : (
-                      <div className="h-2 w-2 rounded-full bg-[#635F75]/40 shrink-0" />
-                    )}
-                    <span className="truncate">{s.label}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+          <AnimatePresence>
+            {(runningAutopilot || autopilotResult) && (
+              <motion.div
+                initial={reduceMotion ? false : { opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reduceMotion ? undefined : { opacity: 0, y: -8 }}
+                transition={{ duration: 0.22 }}
+                className="rounded-2xl border-2 border-[#14121B] bg-[#FAF7F0] p-4 space-y-2.5"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                  {autoSteps.map((s) => (
+                    <div
+                      key={s.id}
+                      className={`flex items-center gap-2 rounded-xl border-2 px-2.5 py-2 text-xs font-bold transition-colors ${
+                        s.status === "done"
+                          ? "border-[#14121B] bg-[#E2FCEF] text-[#055C42]"
+                          : s.status === "running"
+                          ? "border-[#14121B] bg-[#FFD22B] text-[#14121B]"
+                          : "border-[#14121B]/15 bg-white text-[#635F75]"
+                      }`}
+                    >
+                      {s.status === "done" ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#055C42]" />
+                      ) : s.status === "running" ? (
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#14121B]" />
+                      ) : (
+                        <div className="h-2 w-2 rounded-full bg-[#635F75]/40 shrink-0" />
+                      )}
+                      <span className="truncate">{s.label}</span>
+                    </div>
+                  ))}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {autopilotError && (
             <div className="rounded-xl border-2 border-[#BE123C] bg-[#FFF0F3] px-4 py-3 text-xs font-bold text-[#9F1239]">
@@ -388,56 +405,71 @@ export default function DashboardOverviewPage() {
             </div>
           )}
 
-          {autopilotResult && (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border-2 border-[#14121B] bg-[#14EB9B] p-4 shadow-[4px_4px_0px_#14121B]">
-              <div className="text-sm text-[#14121B]">
-                <p className="font-extrabold">
-                  Ready! {autopilotResult.leadsInserted} verified leads found &amp; {autopilotResult.draftsCount} personalized AI emails written.
-                </p>
-                <p className="text-xs font-medium text-[#14121B]/80 mt-0.5">
-                  {autopilotResult.launched
-                    ? `Campaign launched cleanly across connected inboxes (${autopilotResult.sentNow} sent immediately).`
-                    : "Connect your Gmail or Subdomain inbox to start sending this sequence automatically."}
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2 shrink-0">
-                {autopilotResult.needsInbox && (
-                  <Button size="sm" variant="outline" asChild>
-                    <Link href="/inboxes">Connect Email Now</Link>
+          <AnimatePresence>
+            {autopilotResult && (
+              <motion.div
+                initial={reduceMotion ? false : { opacity: 0, scale: 0.98, y: 8 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={reduceMotion ? undefined : { opacity: 0 }}
+                transition={{ type: "spring", stiffness: 320, damping: 26 }}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border-2 border-[#14121B] bg-[#14EB9B] p-4 shadow-[4px_4px_0px_#14121B]"
+              >
+                <div className="text-sm text-[#14121B]">
+                  <p className="font-extrabold">
+                    Ready! {autopilotResult.leadsInserted} verified leads found &amp; {autopilotResult.draftsCount} personalized AI emails written.
+                  </p>
+                  <p className="text-xs font-medium text-[#14121B]/80 mt-0.5">
+                    {autopilotResult.launched
+                      ? `Campaign launched cleanly across connected inboxes (${autopilotResult.sentNow} sent immediately).`
+                      : "Connect your Gmail or Subdomain inbox to start sending this sequence automatically."}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2 shrink-0">
+                  {autopilotResult.needsInbox && (
+                    <Button size="sm" variant="outline" asChild>
+                      <Link href="/inboxes">Connect Email Now</Link>
+                    </Button>
+                  )}
+                  <Button size="sm" variant="ink" asChild>
+                    <Link href={`/campaigns/${autopilotResult.campaignId}`}>
+                      Open Emails &amp; Launch
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
                   </Button>
-                )}
-                <Button size="sm" variant="ink" asChild>
-                  <Link href={`/campaigns/${autopilotResult.campaignId}`}>
-                    Open Emails &amp; Launch
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </Link>
-                </Button>
-              </div>
-            </div>
-          )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </CardContent>
       </Card>
 
       {/* Clean 4-Metric Poster KPI Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {KPI_ITEMS.map((kpi) => {
+        {KPI_ITEMS.map((kpi, idx) => {
           const Icon = kpi.icon;
           return (
-            <Card key={kpi.label} className={kpi.shadow}>
-              <CardContent className="p-4 flex items-center justify-between">
-                <div>
-                  <span className="text-xs font-bold uppercase tracking-wider text-[#4D4A5E]">
-                    {kpi.label}
-                  </span>
-                  <div className="mt-1 font-display text-3xl font-extrabold text-[#14121B] tabular-nums">
-                    {loading ? "—" : kpi.value}
+            <motion.div
+              key={kpi.label}
+              initial={reduceMotion ? false : { opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.35, delay: reduceMotion ? 0 : idx * 0.05, ease: [0.22, 1, 0.36, 1] }}
+            >
+              <Card className={`${kpi.shadow} transition-transform duration-150 hover:-translate-y-0.5`}>
+                <CardContent className="p-4 flex items-center justify-between">
+                  <div>
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#4D4A5E]">
+                      {kpi.label}
+                    </span>
+                    <div className="mt-1 font-display text-3xl font-extrabold text-[#14121B] tabular-nums">
+                      {loading ? "—" : kpi.value}
+                    </div>
                   </div>
-                </div>
-                <div className={`rounded-xl border-2 border-[#14121B] p-2.5 ${kpi.iconBg}`}>
-                  <Icon className="h-4 w-4" strokeWidth={2.2} />
-                </div>
-              </CardContent>
-            </Card>
+                  <div className={`rounded-xl border-2 border-[#14121B] p-2.5 ${kpi.iconBg}`}>
+                    <Icon className="h-4 w-4" strokeWidth={2.2} />
+                  </div>
+                </CardContent>
+              </Card>
+            </motion.div>
           );
         })}
       </div>

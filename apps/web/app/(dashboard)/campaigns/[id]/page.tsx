@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
+import { motion } from "framer-motion";
 import {
   AlertTriangle,
   BarChart3,
@@ -322,25 +323,39 @@ export default function CampaignStudioPage() {
         <button
           type="button"
           onClick={() => setActiveTab("studio")}
-          className={`px-4 py-2.5 text-sm font-bold border-b-2 transition-colors cursor-pointer ${
+          className={`relative px-4 py-2.5 text-sm font-bold transition-colors cursor-pointer ${
             activeTab === "studio"
-              ? "border-[#FF4D24] text-[#14121B]"
-              : "border-transparent text-[#4D4A5E] hover:text-[#14121B]"
+              ? "text-[#14121B]"
+              : "text-[#4D4A5E] hover:text-[#14121B]"
           }`}
         >
           Prompt Studio &amp; Drafts ({drafts.length})
+          {activeTab === "studio" && (
+            <motion.span
+              layoutId="campaign-tab-underline"
+              transition={{ type: "spring", stiffness: 360, damping: 28 }}
+              className="absolute inset-x-0 -bottom-[2px] h-[3px] bg-[#FF4D24]"
+            />
+          )}
         </button>
         <button
           type="button"
           onClick={() => setActiveTab("metrics")}
-          className={`px-4 py-2.5 text-sm font-bold border-b-2 transition-colors cursor-pointer flex items-center gap-1.5 ${
+          className={`relative px-4 py-2.5 text-sm font-bold transition-colors cursor-pointer flex items-center gap-1.5 ${
             activeTab === "metrics"
-              ? "border-[#FF4D24] text-[#14121B]"
-              : "border-transparent text-[#4D4A5E] hover:text-[#14121B]"
+              ? "text-[#14121B]"
+              : "text-[#4D4A5E] hover:text-[#14121B]"
           }`}
         >
           <BarChart3 className="h-4 w-4" />
           Campaign Analytics
+          {activeTab === "metrics" && (
+            <motion.span
+              layoutId="campaign-tab-underline"
+              transition={{ type: "spring", stiffness: 360, damping: 28 }}
+              className="absolute inset-x-0 -bottom-[2px] h-[3px] bg-[#FF4D24]"
+            />
+          )}
         </button>
       </div>
 

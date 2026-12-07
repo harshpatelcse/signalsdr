@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { motion } from "framer-motion";
 import {
   CheckCircle2,
   Inbox,
@@ -295,20 +296,30 @@ export default function InboxesPage() {
               </CardDescription>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              {Object.entries(PROVIDER_PRESETS).map(([k, cfg]) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => applyPreset(k)}
-                  className={`rounded-xl border-2 border-[#14121B] px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
-                    selectedProvider === k
-                      ? "bg-[#14121B] text-[#FFD22B] shadow-[2px_2px_0px_#FF4D24]"
-                      : "bg-[#FAF7F0] text-[#14121B] hover:bg-[#FFF7D6]"
-                  }`}
-                >
-                  {cfg.label}
-                </button>
-              ))}
+              {Object.entries(PROVIDER_PRESETS).map(([k, cfg]) => {
+                const active = selectedProvider === k;
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => applyPreset(k)}
+                    className={`relative rounded-xl border-2 border-[#14121B] px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                      active
+                        ? "text-[#FFD22B]"
+                        : "bg-[#FAF7F0] text-[#14121B] hover:bg-[#FFF7D6]"
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="inbox-provider-pill"
+                        transition={{ type: "spring", stiffness: 360, damping: 28 }}
+                        className="absolute inset-0 rounded-[10px] bg-[#14121B]"
+                      />
+                    )}
+                    <span className="relative z-10">{cfg.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </CardHeader>

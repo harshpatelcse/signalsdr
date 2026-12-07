@@ -101,6 +101,13 @@ const DELIVERABILITY_PILLARS = [
   },
 ];
 
+const DNS_TELEMETRY_CHIPS = [
+  { label: "SPF RECORD", status: "PASS", color: "text-[#14EB9B] border-[#14EB9B]/40 bg-[#14EB9B]/10" },
+  { label: "DKIM 2048-BIT", status: "VERIFIED", color: "text-[#FFD22B] border-[#FFD22B]/40 bg-[#FFD22B]/10" },
+  { label: "DMARC POLICY", status: "ENFORCED", color: "text-[#D8D0FF] border-[#8C78FF]/45 bg-[#4B2BFF]/20" },
+  { label: "BOUNCE GUARD", status: "0.4% < 5%", color: "text-[#FF8C70] border-[#FF785A]/45 bg-[#FF4D24]/15" },
+];
+
 const PRICING_TIERS = [
   {
     name: "Free Starter",
@@ -190,7 +197,7 @@ export function LandingClient() {
 
       {/* Section 2: Vibrant Poster Hero Section */}
       <section className="relative overflow-hidden pt-14 pb-20 lg:pt-20 lg:pb-28 poster-grid-bg">
-        {/* Subtle decorative Risograph ink washes behind poster canvas */}
+        {/* Decorative Risograph ink washes behind poster canvas */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -top-24 -left-24 h-80 w-80 rounded-full bg-[#FF4D24]/12 blur-3xl"
@@ -200,25 +207,59 @@ export function LandingClient() {
           className="pointer-events-none absolute top-16 -right-24 h-96 w-96 rounded-full bg-[#FFD22B]/25 blur-3xl"
         />
 
+        {/* Desktop Floating Poster Stickers */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none hidden xl:flex animate-poster-float absolute left-8 top-32 items-center gap-2 rounded-2xl border-2 border-[#14121B] bg-[#14EB9B] px-3.5 py-2 font-mono text-xs font-extrabold text-[#14121B] shadow-[4px_4px_0px_#14121B]"
+        >
+          <span className="h-2 w-2 rounded-full bg-[#14121B]" />
+          MX + SMTP VERIFIED
+        </div>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none hidden xl:flex animate-poster-float-alt absolute right-8 top-40 items-center gap-2 rounded-2xl border-2 border-[#14121B] bg-[#4B2BFF] px-3.5 py-2 font-mono text-xs font-extrabold text-white shadow-[4px_4px_0px_#14121B]"
+        >
+          <span className="h-2 w-2 rounded-full bg-[#FFD22B]" />
+          AUTO-STOP ON REPLY
+        </div>
+
         <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 text-center">
-          <div className="inline-flex items-center gap-2 rounded-full border-2 border-[#14121B] bg-[#FFD22B] px-4 py-1 text-xs font-extrabold uppercase tracking-wider text-[#14121B] shadow-[3px_3px_0px_#14121B]">
+          <motion.div
+            initial={reduceMotion ? false : { opacity: 0, y: 12, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+            className="inline-flex items-center gap-2 rounded-full border-2 border-[#14121B] bg-[#FFD22B] px-4 py-1 text-xs font-extrabold uppercase tracking-wider text-[#14121B] shadow-[3px_3px_0px_#14121B]"
+          >
             <Sparkles className="h-3.5 w-3.5" strokeWidth={2.2} />
             ALL-IN-ONE AUTONOMOUS AI SDR
-          </div>
+          </motion.div>
 
-          <h1 className="mx-auto mt-6 max-w-4xl font-display text-4xl sm:text-6xl md:text-[4.25rem] font-extrabold tracking-[-0.035em] leading-[1.03] text-[#14121B]">
+          <motion.h1
+            initial={reduceMotion ? false : { opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, delay: 0.05, ease: [0.22, 1, 0.36, 1] }}
+            className="mx-auto mt-6 max-w-4xl font-display text-4xl sm:text-6xl md:text-[4.25rem] font-extrabold tracking-[-0.035em] leading-[1.03] text-[#14121B]"
+          >
             Turn Your Website URL Into{" "}
-            <span className="relative inline-block px-2 py-0.5 mx-1 rounded-xl bg-[#FF4D24] text-[#14121B] border-2 border-[#14121B] shadow-[4px_4px_0px_#14121B]">
+            <span className="relative inline-block px-2.5 py-0.5 mx-1 rounded-xl bg-[#FF4D24] text-[#14121B] border-2 border-[#14121B] shadow-[4px_4px_0px_#14121B] -rotate-[0.75deg] hover:rotate-0 transition-transform duration-200">
               Booked B2B Replies
             </span>{" "}
             On Autopilot.
-          </h1>
+          </motion.h1>
 
-          <p className="mx-auto mt-6 max-w-2xl text-base md:text-lg text-[#4D4A5E] leading-relaxed font-medium">
+          <motion.p
+            initial={reduceMotion ? false : { opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
+            className="mx-auto mt-6 max-w-2xl text-base md:text-lg text-[#4D4A5E] leading-relaxed font-medium"
+          >
             Share your website, a doc, or a quick pitch. Our AI asks targeted cross-questions to lock your exact ICP, finds verified leads, writes hyper-personalized cold emails, and sends automated follow-ups across multiple subdomain inboxes, stopping the moment a lead replies.
-          </p>
+          </motion.p>
 
-          <form
+          <motion.form
+            initial={reduceMotion ? false : { opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, delay: 0.14, ease: [0.22, 1, 0.36, 1] }}
             onSubmit={handleHeroSubmit}
             className="mx-auto mt-9 flex max-w-xl flex-col sm:flex-row items-stretch sm:items-center gap-2.5 rounded-2xl border-2 border-[#14121B] bg-white p-2 shadow-[6px_6px_0px_#14121B] focus-within:shadow-[8px_8px_0px_#4B2BFF] transition-shadow"
           >
@@ -236,11 +277,14 @@ export function LandingClient() {
                 className="h-11 w-full bg-transparent text-sm font-medium text-[#14121B] placeholder:text-[#635F75] focus:outline-none"
               />
             </div>
-            <Button type="submit" size="lg" className="shrink-0">
+            <Button type="submit" size="lg" className="shrink-0 group">
               Build My ICP Free
-              <ArrowRight className="h-4 w-4" strokeWidth={2.2} />
+              <ArrowRight
+                className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5"
+                strokeWidth={2.2}
+              />
             </Button>
-          </form>
+          </motion.form>
           {urlError && (
             <p className="mt-2.5 text-xs font-bold text-[#D8310E]">{urlError}</p>
           )}
@@ -268,18 +312,30 @@ export function LandingClient() {
       {/* Section 3: Problem vs. Solution */}
       <section className="py-24 lg:py-32 poster-cream-bg border-b-2 border-[#14121B]">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="max-w-2xl">
+          <motion.div
+            initial={reduceMotion ? false : { opacity: 0, y: 16 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.3 }}
+            transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+            className="max-w-2xl"
+          >
             <h2 className="font-display text-3xl md:text-5xl font-extrabold tracking-[-0.03em] text-[#14121B]">
               Replace Your Duct-Taped Outbound Stack
             </h2>
             <p className="mt-3 text-base md:text-lg text-[#4D4A5E]">
               Stop paying four separate subscriptions to juggle CSV exports and generic merge-tag templates.
             </p>
-          </div>
+          </motion.div>
 
           <div className="mt-12 grid grid-cols-1 lg:grid-cols-2 gap-8">
             {/* Old Fragmented Stack */}
-            <div className="rounded-3xl border-2 border-[#14121B] bg-white p-6 sm:p-8 shadow-[6px_6px_0px_#D8310E]">
+            <motion.div
+              initial={reduceMotion ? false : { opacity: 0, x: -16 }}
+              whileInView={{ opacity: 1, x: 0 }}
+              viewport={{ once: true, amount: 0.2 }}
+              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+              className="rounded-3xl border-2 border-[#14121B] bg-white p-6 sm:p-8 shadow-[6px_6px_0px_#D8310E]"
+            >
               <div className="flex items-center justify-between">
                 <Badge variant="rose">Old Fragmented Stack</Badge>
                 <span className="font-mono text-sm font-bold text-[#BE123C]">$285-$500+/mo</span>
@@ -303,10 +359,16 @@ export function LandingClient() {
                   </li>
                 ))}
               </ul>
-            </div>
+            </motion.div>
 
             {/* Unified AI SDR — Vibrant Electric Ultramarine Poster Block */}
-            <div className="rounded-3xl border-2 border-[#14121B] bg-[#4B2BFF] p-6 sm:p-8 text-white shadow-[8px_8px_0px_#14121B]">
+            <motion.div
+              initial={reduceMotion ? false : { opacity: 0, x: 16 }}
+              whileInView={{ opacity: 1, x: 0 }}
+              viewport={{ once: true, amount: 0.2 }}
+              transition={{ duration: 0.45, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+              className="rounded-3xl border-2 border-[#14121B] bg-[#4B2BFF] p-6 sm:p-8 text-white shadow-[8px_8px_0px_#14121B]"
+            >
               <div className="flex items-center justify-between">
                 <Badge variant="amber">Unified AI SDR</Badge>
                 <span className="rounded-full border-2 border-[#14121B] bg-[#14EB9B] px-3 py-0.5 font-mono text-xs font-extrabold text-[#14121B]">
@@ -332,7 +394,7 @@ export function LandingClient() {
                   </li>
                 ))}
               </ul>
-            </div>
+            </motion.div>
           </div>
         </div>
       </section>
@@ -340,20 +402,34 @@ export function LandingClient() {
       {/* Section 4: How It Works (Color-Blocked 6-Step Poster Storyboard) */}
       <section id="how-it-works" className="py-24 lg:py-32 poster-grid-bg">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="max-w-2xl">
-            <div className="inline-flex items-center rounded-full border-2 border-[#14121B] bg-[#FF4D24] px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-[#14121B] shadow-[3px_3px_0px_#14121B]">
-              HOW IT WORKS
-            </div>
-            <h2 className="mt-5 font-display text-3xl md:text-5xl font-extrabold tracking-[-0.03em] text-[#14121B]">
-              Six Steps From Website URL to Qualified Conversations
-            </h2>
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <motion.div
+              initial={reduceMotion ? false : { opacity: 0, y: 16 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.3 }}
+              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+              className="max-w-2xl"
+            >
+              <div className="inline-flex items-center rounded-full border-2 border-[#14121B] bg-[#FF4D24] px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-[#14121B] shadow-[3px_3px_0px_#14121B]">
+                HOW IT WORKS
+              </div>
+              <h2 className="mt-5 font-display text-3xl md:text-5xl font-extrabold tracking-[-0.03em] text-[#14121B]">
+                Six Steps From Website URL to Qualified Conversations
+              </h2>
+            </motion.div>
+            <Button variant="outline" asChild>
+              <Link href="/how-it-works">
+                View Page &amp; Guide
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+            </Button>
           </div>
 
           <div className="mt-12 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {HOW_IT_WORKS_STEPS.map((step, idx) => (
               <motion.div
                 key={step.num}
-                initial={reduceMotion ? false : { opacity: 0, y: 18 }}
+                initial={reduceMotion ? false : { opacity: 0, y: 20 }}
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true, amount: 0.25 }}
                 transition={{
@@ -361,11 +437,11 @@ export function LandingClient() {
                   delay: reduceMotion ? 0 : idx * 0.05,
                   ease: [0.22, 1, 0.36, 1],
                 }}
-                className="group relative overflow-hidden rounded-2xl border-2 border-[#14121B] bg-white p-6 shadow-[5px_5px_0px_#14121B] transition-all duration-150 hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[7px_7px_0px_#14121B]"
+                className="group relative overflow-hidden rounded-2xl border-2 border-[#14121B] bg-white p-6 shadow-[5px_5px_0px_#14121B] transition-all duration-150 hover:-translate-x-0.5 hover:-translate-y-1 hover:shadow-[8px_8px_0px_#14121B]"
               >
                 <div className={`absolute inset-x-0 top-0 h-1.5 ${step.barBg}`} />
                 <span
-                  className={`mt-1 inline-flex items-center rounded-xl border-2 border-[#14121B] px-3 py-1 font-mono text-xs font-extrabold ${step.stampBg}`}
+                  className={`mt-1 inline-flex items-center rounded-xl border-2 border-[#14121B] px-3 py-1 font-mono text-xs font-extrabold transition-transform duration-200 group-hover:-rotate-3 group-hover:scale-105 ${step.stampBg}`}
                 >
                   {step.num}
                 </span>
@@ -390,30 +466,73 @@ export function LandingClient() {
         className="py-24 lg:py-32 poster-void-grid text-[#FAF7F0] border-y-2 border-[#14121B]"
       >
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="max-w-2xl">
-            <Badge variant="darkEmerald">
-              <Activity className="h-3.5 w-3.5" strokeWidth={2} />
-              Deliverability Shield
-            </Badge>
-            <h2 className="mt-4 font-display text-3xl md:text-5xl font-extrabold tracking-[-0.03em] text-[#FAF7F0]">
-              Built to Land in Primary, Not Spam.
-            </h2>
-            <p className="mt-3 text-base md:text-lg text-[#B8B3CC]">
-              Sender reputation is engineered into every queue, lock, and DNS check by default.
-            </p>
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+            <motion.div
+              initial={reduceMotion ? false : { opacity: 0, y: 16 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.3 }}
+              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+              className="max-w-2xl"
+            >
+              <Badge variant="darkEmerald">
+                <Activity className="h-3.5 w-3.5" strokeWidth={2} />
+                Deliverability Shield
+              </Badge>
+              <h2 className="mt-4 font-display text-3xl md:text-5xl font-extrabold tracking-[-0.03em] text-[#FAF7F0]">
+                Built to Land in Primary, Not Spam.
+              </h2>
+              <p className="mt-3 text-base md:text-lg text-[#B8B3CC]">
+                Sender reputation is engineered into every queue, lock, and DNS check by default.
+              </p>
+              <div className="mt-4 flex flex-wrap gap-3">
+                <Link
+                  href="/deliverability"
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#14EB9B] hover:text-[#FFD22B] underline underline-offset-4"
+                >
+                  Deliverability Page &amp; Guide &rarr;
+                </Link>
+                <Link
+                  href="/dns-checker"
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#FFD22B] hover:text-white underline underline-offset-4"
+                >
+                  DNS Record Builder &rarr;
+                </Link>
+              </div>
+            </motion.div>
+
+            {/* Live DNS & Reputation Telemetry Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-2.5 shrink-0">
+              {DNS_TELEMETRY_CHIPS.map((chip) => (
+                <div
+                  key={chip.label}
+                  className={`rounded-xl border px-3 py-2 font-mono text-[11px] font-bold flex items-center justify-between gap-3 ${chip.color}`}
+                >
+                  <span className="text-[#FAF7F0]/80">{chip.label}</span>
+                  <span>{chip.status}</span>
+                </div>
+              ))}
+            </div>
           </div>
 
           <div className="mt-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            {DELIVERABILITY_PILLARS.map((pillar) => {
+            {DELIVERABILITY_PILLARS.map((pillar, idx) => {
               const Icon = pillar.icon;
               return (
-                <div
+                <motion.div
                   key={pillar.title}
-                  className="relative overflow-hidden rounded-2xl border-2 border-[#363248] bg-[#1D1A27] p-6 space-y-4 transition-transform duration-150 hover:-translate-y-1 hover:border-[#FFD22B]"
+                  initial={reduceMotion ? false : { opacity: 0, y: 18 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.25 }}
+                  transition={{
+                    duration: 0.45,
+                    delay: reduceMotion ? 0 : idx * 0.06,
+                    ease: [0.22, 1, 0.36, 1],
+                  }}
+                  className="group relative overflow-hidden rounded-2xl border-2 border-[#363248] bg-[#1D1A27] p-6 space-y-4 transition-all duration-150 hover:-translate-y-1 hover:border-[#FFD22B]"
                 >
                   <div className={`absolute inset-x-0 top-0 h-1.5 ${pillar.accentBar}`} />
                   <div
-                    className={`mt-1 inline-flex rounded-xl border-2 border-[#14121B] p-2.5 ${pillar.iconBg}`}
+                    className={`mt-1 inline-flex rounded-xl border-2 border-[#14121B] p-2.5 transition-transform duration-200 group-hover:scale-105 group-hover:-rotate-3 ${pillar.iconBg}`}
                   >
                     <Icon className="h-5 w-5" strokeWidth={2} />
                   </div>
@@ -423,7 +542,7 @@ export function LandingClient() {
                   <p className="text-sm text-[#B8B3CC] leading-relaxed">
                     {pillar.desc}
                   </p>
-                </div>
+                </motion.div>
               );
             })}
           </div>
@@ -433,20 +552,42 @@ export function LandingClient() {
       {/* Section 7: Transparent Free-First Pricing */}
       <section id="pricing" className="py-24 lg:py-32 poster-cream-bg border-b-2 border-[#14121B]">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-2xl mx-auto">
+          <motion.div
+            initial={reduceMotion ? false : { opacity: 0, y: 16 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.3 }}
+            transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+            className="text-center max-w-2xl mx-auto"
+          >
             <h2 className="font-display text-3xl md:text-5xl font-extrabold tracking-[-0.03em] text-[#14121B]">
               Start at $0. Scale When Pipeline Prints.
             </h2>
             <p className="mt-3 text-base md:text-lg text-[#4D4A5E]">
               Bring your own subdomain inboxes and optional BYOK keys for unlimited volume with zero platform markup.
             </p>
-          </div>
+            <div className="mt-4">
+              <Link
+                href="/pricing"
+                className="inline-flex items-center gap-1.5 text-sm font-bold text-[#4B2BFF] hover:text-[#D8310E] underline decoration-2 underline-offset-4"
+              >
+                Open Volume Estimator &amp; BYOK Pricing Guide &rarr;
+              </Link>
+            </div>
+          </motion.div>
 
           <div className="mt-12 grid grid-cols-1 lg:grid-cols-3 gap-7 items-stretch">
-            {PRICING_TIERS.map((tier) => (
-              <div
+            {PRICING_TIERS.map((tier, idx) => (
+              <motion.div
                 key={tier.name}
-                className={`rounded-3xl border-2 border-[#14121B] p-6 sm:p-8 flex flex-col justify-between ${
+                initial={reduceMotion ? false : { opacity: 0, y: 20 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.2 }}
+                transition={{
+                  duration: 0.45,
+                  delay: reduceMotion ? 0 : idx * 0.06,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                className={`relative rounded-3xl border-2 border-[#14121B] p-6 sm:p-8 flex flex-col justify-between transition-transform duration-150 hover:-translate-y-1 ${
                   tier.popular
                     ? "bg-[#FFFDF2] shadow-[9px_9px_0px_#FF4D24]"
                     : tier.dark
@@ -522,7 +663,7 @@ export function LandingClient() {
                     <Link href={tier.href}>{tier.cta}</Link>
                   </Button>
                 </div>
-              </div>
+              </motion.div>
             ))}
           </div>
         </div>

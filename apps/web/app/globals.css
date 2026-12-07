@@ -116,6 +116,32 @@ code, pre, .font-mono {
   animation: marquee-scroll 28s linear infinite;
 }
 
+@keyframes poster-float {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-3deg);
+  }
+  50% {
+    transform: translate3d(0, -8px, 0) rotate(-1deg);
+  }
+}
+
+@keyframes poster-float-alt {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(3deg);
+  }
+  50% {
+    transform: translate3d(0, 7px, 0) rotate(1deg);
+  }
+}
+
+.animate-poster-float {
+  animation: poster-float 5.5s ease-in-out infinite;
+}
+
+.animate-poster-float-alt {
+  animation: poster-float-alt 6.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -123,7 +149,9 @@ code, pre, .font-mono {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-  .animate-poster-marquee {
+  .animate-poster-marquee,
+  .animate-poster-float,
+  .animate-poster-float-alt {
     animation: none !important;
   }
 }
