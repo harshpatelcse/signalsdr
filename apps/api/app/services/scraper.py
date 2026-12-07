@@ -146,12 +146,12 @@ async def crawl_website_to_markdown(url: str, max_subpages: int = 3) -> Dict[str
     meta: Dict[str, Any] = {}
 
     if html:
-        md, meta = _html_to_clean_markdown(html, base_url=target)
+        md, meta = await asyncio.to_thread(_html_to_clean_markdown, html[:180_000], target)
         if len(md) < 200:
             # SPA fallback: try Playwright, then Jina Reader
             pw_html = await _fetch_with_playwright_if_installed(target)
             if pw_html:
-                md, meta = _html_to_clean_markdown(pw_html, base_url=target)
+                md, meta = await asyncio.to_thread(_html_to_clean_markdown, pw_html[:180_000], target)
             else:
                 jina_md = await _fetch_with_jina_reader(target)
                 if jina_md:
@@ -171,7 +171,7 @@ async def crawl_website_to_markdown(url: str, max_subpages: int = 3) -> Dict[str
         for link, sub_html in zip(sublinks, sub_htmls):
             if not sub_html:
                 continue
-            sub_md, _ = _html_to_clean_markdown(sub_html, base_url=link)
+            sub_md, _ = await asyncio.to_thread(_html_to_clean_markdown, sub_html[:140_000], link)
             if len(sub_md) > 100:
                 pages_crawled.append(link)
                 sections.append(f"## Page: {link}\n\n{sub_md[:4000]}")
@@ -190,10 +190,10 @@ async def micro_enrich_company_website(url_or_domain: str) -> Dict[str, Any]:
     target = normalize_url(url_or_domain)
     if not target:
         return {}
-    html = await _fetch_with_httpx(target, timeout=7.0)
+    html = await _fetch_with_httpx(target, timeout=5.0)
     if not html:
         return {"website": target}
-    md, meta = _html_to_clean_markdown(html, base_url=target)
+    md, meta = await asyncio.to_thread(_html_to_clean_markdown, html[:120_000], target)
     snippet = " ".join(md.split())[:550]
     return {
         "website": target,

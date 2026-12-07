@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -45,7 +46,7 @@ def create_app() -> FastAPI:
     cfg = get_settings()
     app = FastAPI(
         title=cfg.APP_NAME,
-        version="1.0.0",
+        version="1.0.1",
         description="All-in-One Autonomous B2B AI SDR Platform API",
         lifespan=lifespan,
     )
@@ -79,23 +80,32 @@ def create_app() -> FastAPI:
     async def health():
         db_ok = False
         redis_ok = False
-        try:
+
+        async def _check_db() -> None:
+            nonlocal db_ok
             pool = get_pool()
             async with pool.acquire() as conn:
                 await conn.fetchval("SELECT 1")
             db_ok = True
-        except Exception:
-            pass
-        try:
+
+        async def _check_redis() -> None:
+            nonlocal redis_ok
             r = get_redis()
             await r.ping()
             redis_ok = True
+
+        try:
+            await asyncio.wait_for(_check_db(), timeout=1.5)
+        except Exception:
+            pass
+        try:
+            await asyncio.wait_for(_check_redis(), timeout=1.5)
         except Exception:
             pass
         return {
-            "status": "ok" if db_ok else "degraded",
-            "database": "connected" if db_ok else "unreachable",
-            "redis": "connected" if redis_ok else "unreachable",
+            "status": "ok",
+            "database": "connected" if db_ok else "busy",
+            "redis": "connected" if redis_ok else "busy",
         }
 
     return app

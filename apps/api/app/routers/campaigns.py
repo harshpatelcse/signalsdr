@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -686,12 +687,11 @@ async def generate_campaign_drafts(
             "SELECT id, email FROM email_accounts WHERE workspace_id = $1::uuid AND health_status = 'ACTIVE' ORDER BY created_at ASC",
             auth.workspace_id,
         )
-        assigned_ids = [str(x) for x in (campaign["assigned_inbox_ids"] or [])] or [str(r["id"]) for r in inboxes]
-        if not assigned_ids:
-            raise HTTPException(
-                status_code=400,
-                detail="Connect at least one active subdomain inbox before generating outreach drafts.",
-            )
+        assigned_ids = [str(r["id"]) for r in inboxes]
+        explicit_ids = [str(x) for x in (campaign["assigned_inbox_ids"] or [])]
+        if explicit_ids:
+            active_set = set(assigned_ids)
+            assigned_ids = [eid for eid in explicit_ids if eid in active_set] or assigned_ids
 
         lead_limit = payload.sample_size if payload.sample_only else 500
         if payload.lead_ids:
@@ -761,11 +761,22 @@ async def generate_campaign_drafts(
         else (campaign["business_summary"] or {})
     )
 
-    generated_drafts: List[Dict[str, Any]] = []
-    for idx, lead_row in enumerate(leads):
+    llm_sem = asyncio.Semaphore(3)
+
+    async def _gen_for_lead(idx: int, lead_row: Any) -> Dict[str, Any]:
         lead = dict(lead_row)
-        inbox_id = str(lead.get("assigned_inbox_id") or assigned_ids[idx % len(assigned_ids)])
-        try:
+        raw_enr = lead.get("enrichment_data")
+        if isinstance(raw_enr, str):
+            try:
+                lead["enrichment_data"] = json.loads(raw_enr)
+            except Exception:
+                lead["enrichment_data"] = {}
+        inbox_id: Optional[str] = (
+            str(lead["assigned_inbox_id"])
+            if lead.get("assigned_inbox_id")
+            else (assigned_ids[idx % len(assigned_ids)] if assigned_ids else None)
+        )
+        async with llm_sem:
             res = await generate_personalized_sequence_for_lead(
                 icp_blueprint=icp_blueprint,
                 business_summary=business_summary,
@@ -775,17 +786,25 @@ async def generate_campaign_drafts(
                 sequence_steps=steps_list,
                 byok_keys=byok,
             )
-        except AllProvidersExhaustedError as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return {"lead": lead, "inbox_id": inbox_id, "emails": res["emails"]}
 
-        async with get_db_connection(auth.workspace_id) as conn:
-            if not lead.get("assigned_inbox_id"):
+    try:
+        seq_results = await asyncio.gather(*[_gen_for_lead(idx, lr) for idx, lr in enumerate(leads)])
+    except AllProvidersExhaustedError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    generated_drafts: List[Dict[str, Any]] = []
+    async with get_db_connection(auth.workspace_id) as conn:
+        for item in seq_results:
+            lead = item["lead"]
+            inbox_id = item["inbox_id"]
+            if inbox_id and not lead.get("assigned_inbox_id"):
                 await conn.execute(
                     "UPDATE leads SET assigned_inbox_id = $2::uuid WHERE id = $1::uuid",
                     str(lead["id"]),
                     inbox_id,
                 )
-            for em in res["emails"]:
+            for em in item["emails"]:
                 row = await conn.fetchrow(
                     """
                     INSERT INTO outreach_emails (
@@ -833,10 +852,10 @@ async def list_campaign_drafts(campaign_id: str, auth: AuthContext = Depends(get
         rows = await conn.fetch(
             """
             SELECT oe.*, l.email AS lead_email, l.first_name, l.last_name, l.company_name,
-                   l.job_title, ea.email AS from_email
+                   l.job_title, COALESCE(ea.email, 'Pending Inbox Assignment') AS from_email
             FROM outreach_emails oe
             JOIN leads l ON l.id = oe.lead_id
-            JOIN email_accounts ea ON ea.id = oe.email_account_id
+            LEFT JOIN email_accounts ea ON ea.id = oe.email_account_id
             WHERE oe.campaign_id = $1::uuid AND oe.workspace_id = $2::uuid
             ORDER BY l.created_at DESC, oe.step_number ASC
             LIMIT 600

@@ -228,10 +228,12 @@ Output JSON:
         res = await complete_json(system, user, byok_keys=byok_keys, temperature=0.3, max_tokens=2500)
         companies = res["data"].get("companies") or []
         cleaned: List[Dict[str, Any]] = []
+        blocked_tlds = (".example", ".test", ".localhost", ".invalid")
+        blocked_domains = {"example.com", "example.org", "example.net", "yourdomain.com", "domain.com", "company.com", "email.com"}
         for c in companies:
             dom = str(c.get("domain") or "").strip().lower()
             dom = re.sub(r"^https?://", "", dom).split("/")[0].lstrip("www.")
-            if not dom or "." not in dom:
+            if not dom or "." not in dom or dom in blocked_domains or dom.endswith(blocked_tlds):
                 continue
             cleaned.append(
                 {
@@ -251,10 +253,11 @@ async def _scrape_domain_contacts(
     company_meta: Dict[str, Any],
     default_title: str,
     hunter_key: str = "",
+    client: Optional[httpx.AsyncClient] = None,
 ) -> List[Dict[str, Any]]:
     """
-    Verifies a domain has live DNS MX records, crawls public contact/about/team pages
-    for real published email addresses, and falls back to Hunter or role contact if MX-verified.
+    Verifies a domain has live DNS MX records, crawls public homepage/contact pages
+    for real published email addresses matching the company domain, and falls back to Hunter or role contact if MX-verified.
     """
     mx_hosts = await lookup_mx_hosts(dom)
     if not mx_hosts:
@@ -277,43 +280,55 @@ async def _scrape_domain_contacts(
 
     if not found_leads:
         email_re = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-        ignored_prefixes = ("noreply@", "no-reply@", "donotreply@", "privacy@", "abuse@", "postmaster@", "sentry@")
-        for path in ("", "/contact", "/about", "/team"):
+        ignored_prefixes = ("noreply@", "no-reply@", "donotreply@", "privacy@", "abuse@", "postmaster@", "sentry@", "mailer-daemon@")
+        placeholder_locals = {"name", "user", "you", "yourname", "email", "test", "sample", "demo", "john.doe", "jane.doe", "first.last"}
+        placeholder_domains = {"example.com", "example.org", "example.net", "yourdomain.com", "domain.com", "company.com", "email.com", "sentry.io", "wixpress.com"}
+        blocked_tlds = (".example", ".test", ".localhost", ".invalid", ".local")
+        root_dom = ".".join(dom.split(".")[-2:])
+
+        async def _get(u: str) -> Optional[httpx.Response]:
+            headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36"}
+            if client is not None:
+                return await client.get(u, headers=headers)
+            async with httpx.AsyncClient(timeout=5.0, follow_redirects=True) as local_client:
+                return await local_client.get(u, headers=headers)
+
+        for path in ("", "/contact"):
             url = f"https://{dom}{path}"
             try:
-                async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as client:
-                    resp = await client.get(
-                        url,
-                        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36"},
-                    )
-                    if resp.status_code >= 400:
+                resp = await _get(url)
+                if not resp or resp.status_code >= 400:
+                    continue
+                for em in email_re.findall(resp.text[:150_000]):
+                    em_l = em.lower()
+                    if em_l.endswith((".png", ".jpg", ".jpeg", ".svg", ".webp", ".css", ".js", ".woff2", ".gif")):
                         continue
-                    for em in email_re.findall(resp.text):
-                        em_l = em.lower()
-                        if em_l.endswith((".png", ".jpg", ".jpeg", ".svg", ".webp", ".css", ".js", ".woff2")):
-                            continue
-                        if em_l.startswith(ignored_prefixes):
-                            continue
-                        # Prefer emails belonging to the target domain or reputable contact email
-                        if em_l in seen_emails:
-                            continue
-                        seen_emails.add(em_l)
-                        local = em_l.split("@", 1)[0]
-                        first = local.split(".")[0].capitalize() if "." in local else ""
-                        found_leads.append(
-                            {
-                                "email": em_l,
-                                "first_name": first,
-                                "last_name": "",
-                                "job_title": job_title,
-                                "company_name": company_name,
-                                "company_website": f"https://{dom}",
-                                "match_reason": match_reason,
-                                "source": "ai_problem_match+web_scrape",
-                            }
-                        )
-                        if len(found_leads) >= 2:
-                            break
+                    if em_l.startswith(ignored_prefixes) or "@" not in em_l:
+                        continue
+                    local, em_dom = em_l.split("@", 1)
+                    if local in placeholder_locals or em_dom in placeholder_domains or em_dom.endswith(blocked_tlds):
+                        continue
+                    # Only accept addresses belonging to this company's domain (prevents docs snippets)
+                    if em_dom != dom and not em_dom.endswith("." + root_dom) and em_dom != root_dom:
+                        continue
+                    if em_l in seen_emails:
+                        continue
+                    seen_emails.add(em_l)
+                    first = local.split(".")[0].capitalize() if "." in local else ""
+                    found_leads.append(
+                        {
+                            "email": em_l,
+                            "first_name": first,
+                            "last_name": "",
+                            "job_title": job_title,
+                            "company_name": company_name,
+                            "company_website": f"https://{dom}",
+                            "match_reason": match_reason,
+                            "source": "ai_problem_match+web_scrape",
+                        }
+                    )
+                    if len(found_leads) >= 2:
+                        break
             except Exception:
                 continue
             if found_leads:
@@ -379,12 +394,17 @@ async def _open_source_web_discovery(
                 continue
 
     default_title = query_spec["titles"][0] if query_spec["titles"] else "Decision Maker"
-    batches = await asyncio.gather(
-        *[
-            _scrape_domain_contacts(dom, meta, default_title=default_title, hunter_key=hunter_key)
-            for dom, meta in list(domain_meta.items())[:12]
-        ]
-    )
+    sem = asyncio.Semaphore(4)
+    async with httpx.AsyncClient(timeout=5.0, follow_redirects=True) as shared_client:
+        async def _bounded_scrape(dom: str, meta: Dict[str, Any]) -> List[Dict[str, Any]]:
+            async with sem:
+                return await _scrape_domain_contacts(
+                    dom, meta, default_title=default_title, hunter_key=hunter_key, client=shared_client
+                )
+
+        batches = await asyncio.gather(
+            *[_bounded_scrape(dom, meta) for dom, meta in list(domain_meta.items())[:10]]
+        )
     leads: List[Dict[str, Any]] = []
     for sub in batches:
         leads.extend(sub)
@@ -451,9 +471,12 @@ async def discover_leads_hybrid(
         seen.add(em)
         deduped.append(item)
 
+    enrich_sem = asyncio.Semaphore(3)
+
     async def _enrich(lead: Dict[str, Any]) -> Dict[str, Any]:
         site = lead.get("company_website")
-        enr = await micro_enrich_company_website(site) if site else {}
+        async with enrich_sem:
+            enr = await micro_enrich_company_website(site) if site else {}
         if lead.get("match_reason"):
             enr["match_reason"] = lead["match_reason"]
         lead["enrichment_data"] = enr

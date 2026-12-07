@@ -606,9 +606,17 @@ async def generate_personalized_sequence_for_lead(
     sequence_steps: List[Dict[str, Any]],
     byok_keys: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
-    enrichment = lead.get("enrichment_data") or {}
+    raw_enrichment = lead.get("enrichment_data") or {}
+    if isinstance(raw_enrichment, str):
+        try:
+            enrichment = json.loads(raw_enrichment)
+        except Exception:
+            enrichment = {}
+    else:
+        enrichment = raw_enrichment if isinstance(raw_enrichment, dict) else {}
     company_summary = (
         enrichment.get("company_summary")
+        or enrichment.get("match_reason")
         or enrichment.get("meta_description")
         or enrichment.get("headline")
         or f"{lead.get('company_name') or 'their team'} in B2B software"

@@ -58,7 +58,7 @@ async def _smtp_rcpt_probe(mx_host: str, target_email: str, probe_domain: str) -
     Returns (status, detail): status in {'VALID', 'CATCH_ALL', 'INVALID', 'UNREACHABLE'}.
     """
     try:
-        smtp = aiosmtplib.SMTP(hostname=mx_host, port=25, timeout=6.0, use_tls=False)
+        smtp = aiosmtplib.SMTP(hostname=mx_host, port=25, timeout=2.5, use_tls=False)
         await smtp.connect()
         await smtp.ehlo("verify.signalsdr.local")
         await smtp.mail("verify@signalsdr.local")

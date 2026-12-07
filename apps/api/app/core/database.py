@@ -45,6 +45,13 @@ async def init_db_pool() -> asyncpg.Pool:
         command_timeout=60,
         **pool_kwargs,
     )
+    try:
+        async with _pool.acquire() as conn:
+            await conn.execute(
+                "ALTER TABLE IF EXISTS outreach_emails ALTER COLUMN email_account_id DROP NOT NULL"
+            )
+    except Exception:
+        pass
     return _pool
 
 

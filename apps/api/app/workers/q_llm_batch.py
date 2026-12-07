@@ -66,8 +66,6 @@ async def generate_campaign_drafts_job(
                 workspace_id,
             )
             assigned_ids = list(campaign["assigned_inbox_ids"] or []) or [r["id"] for r in inboxes]
-            if not assigned_ids:
-                raise RuntimeError("Connect at least one active subdomain inbox before generating outreach drafts.")
 
             leads = await conn.fetch(
                 """
@@ -85,7 +83,11 @@ async def generate_campaign_drafts_job(
         generated_total = 0
         for idx, lead_row in enumerate(leads):
             lead = dict(lead_row)
-            inbox_id = str(lead.get("assigned_inbox_id") or assigned_ids[idx % len(assigned_ids)])
+            inbox_id = (
+                str(lead["assigned_inbox_id"])
+                if lead.get("assigned_inbox_id")
+                else (str(assigned_ids[idx % len(assigned_ids)]) if assigned_ids else None)
+            )
 
             res = await generate_personalized_sequence_for_lead(
                 icp_blueprint=icp_blueprint,
@@ -99,7 +101,7 @@ async def generate_campaign_drafts_job(
 
             async with pool.acquire() as conn:
                 async with conn.transaction():
-                    if not lead.get("assigned_inbox_id"):
+                    if inbox_id and not lead.get("assigned_inbox_id"):
                         await conn.execute(
                             "UPDATE leads SET assigned_inbox_id = $2::uuid WHERE id = $1::uuid",
                             str(lead["id"]),

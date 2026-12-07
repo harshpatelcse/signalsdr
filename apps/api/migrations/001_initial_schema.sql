@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS outreach_emails (
   campaign_id UUID NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
   lead_id UUID NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
   step_number INT NOT NULL,
-  email_account_id UUID NOT NULL REFERENCES email_accounts(id),
+  email_account_id UUID REFERENCES email_accounts(id),
   subject TEXT NOT NULL,
   body_text TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'DRAFT', -- DRAFT | QUEUED | SENDING | SENT | FAILED | BOUNCED | CANCELLED

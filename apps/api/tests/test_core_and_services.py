@@ -251,3 +251,60 @@ async def test_complete_json_repairs_malformed_llm_output(monkeypatch):
     assert res["data"]["questions"][0] == "Who is your buyer?"
     assert len(res["data"]["questions"]) == 2
     get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_scrape_domain_contacts_filters_placeholder_and_third_party_emails():
+    from app.services.lead_discovery import _scrape_domain_contacts
+
+    class DummyResp:
+        status_code = 200
+        text = (
+            "Contact name@example.com or ops@riverline.example or sentry@sentry.io "
+            "or reach our team at growth@lithic.com!"
+        )
+
+    class DummyClient:
+        async def get(self, url, headers=None):
+            return DummyResp()
+
+    with patch("app.services.lead_discovery.lookup_mx_hosts", return_value=["aspmx.l.google.com"]):
+        leads = await _scrape_domain_contacts(
+            "lithic.com",
+            {"company_name": "Lithic", "from_ai": True, "match_reason": "API card issuer needing SOC2"},
+            default_title="VP Engineering",
+            client=DummyClient(),
+        )
+    assert len(leads) == 1
+    assert leads[0]["email"] == "growth@lithic.com"
+    assert leads[0]["match_reason"] == "API card issuer needing SOC2"
+
+
+@pytest.mark.asyncio
+async def test_generate_personalized_sequence_handles_string_enrichment(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-key")
+    from app.core.config import get_settings
+    from app.services.llm_router import generate_personalized_sequence_for_lead
+
+    get_settings.cache_clear()
+
+    async def fake_openrouter(candidate, messages, temperature, max_tokens):
+        return '{"emails": [{"step_number": 1, "subject": "soc2 workflow", "body_text": "Hi Maya, saw Lithic automates card issuing."}]}'
+
+    with patch("app.services.llm_router._call_openrouter_direct", side_effect=fake_openrouter):
+        res = await generate_personalized_sequence_for_lead(
+            icp_blueprint={"value_proposition": "Automated SOC2 compliance", "desired_cta": "Open to a quick look?"},
+            business_summary={"product_summary": "ShieldFlow"},
+            lead={
+                "first_name": "Maya",
+                "company_name": "Lithic",
+                "job_title": "VP Engineering",
+                "enrichment_data": '{"company_summary": "Card issuing APIs"}',
+            },
+            custom_prompt_template="Hi {{first_name}} at {{company_name}} ({{company_summary}})",
+            system_prompt_template="",
+            sequence_steps=[{"step_order": 1, "delay_days": 0, "prompt_instruction": "Init", "reply_in_thread": False}],
+        )
+    assert len(res["emails"]) == 1
+    assert res["emails"][0]["subject"] == "soc2 workflow"
+    get_settings.cache_clear()
