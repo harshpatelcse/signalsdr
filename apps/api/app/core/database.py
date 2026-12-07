@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 import asyncpg
 
@@ -10,20 +11,39 @@ from app.core.config import get_settings
 _pool: asyncpg.Pool | None = None
 
 
+def _normalize_asyncpg_dsn(raw_url: str) -> tuple[str, dict]:
+    dsn = raw_url.replace("postgresql+asyncpg://", "postgresql://")
+    parsed = urlparse(dsn)
+    qs = parse_qs(parsed.query)
+    pool_kwargs: dict = {}
+
+    if "sslmode" in qs:
+        mode = qs.pop("sslmode")[0].lower()
+        if mode in ("require", "verify-ca", "verify-full"):
+            pool_kwargs["ssl"] = "require"
+    # Strip libpq-only query params not supported by asyncpg
+    qs.pop("channel_binding", None)
+
+    clean_query = urlencode(qs, doseq=True)
+    clean_dsn = urlunparse(parsed._replace(query=clean_query))
+    return clean_dsn, pool_kwargs
+
+
 async def init_db_pool() -> asyncpg.Pool:
     global _pool
     if _pool is not None:
         return _pool
 
     settings = get_settings()
-    dsn = settings.DATABASE_URL.replace("postgresql+asyncpg://", "postgresql://")
+    dsn, pool_kwargs = _normalize_asyncpg_dsn(settings.DATABASE_URL)
     # statement_cache_size=0 ensures seamless compatibility with PgBouncer transaction pooling
     _pool = await asyncpg.create_pool(
         dsn=dsn,
-        min_size=2,
-        max_size=20,
+        min_size=1,
+        max_size=15,
         statement_cache_size=0,
         command_timeout=60,
+        **pool_kwargs,
     )
     return _pool
 

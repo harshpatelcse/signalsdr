@@ -7,6 +7,8 @@ services:
     plan: free
     healthCheckPath: /health
     envVars:
+      - key: ENABLE_EMBEDDED_WORKERS
+        value: "true"
       - key: DATABASE_URL
         sync: false
       - key: REDIS_URL
@@ -19,6 +21,8 @@ services:
         sync: false
       - key: CORS_ORIGINS
         sync: false
+      - key: CORS_ORIGIN_REGEX
+        value: "^https://.*\\.vercel\\.app$"
       - key: GEMINI_API_KEY
         sync: false
       - key: GROQ_API_KEY
