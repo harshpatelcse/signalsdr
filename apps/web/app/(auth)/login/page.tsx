@@ -19,6 +19,8 @@ function LoginForm() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [forgotMode, setForgotMode] = useState(false);
+  const [resetNotice, setResetNotice] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -26,7 +28,16 @@ function LoginForm() {
     e.preventDefault();
     setLoading(true);
     setError("");
+    setResetNotice("");
     try {
+      if (forgotMode) {
+        const res = await apiRequest<{ message: string }>("/api/v1/auth/forgot-password", {
+          method: "POST",
+          body: JSON.stringify({ email }),
+        });
+        setResetNotice(res.message);
+        return;
+      }
       const res = await apiRequest<{ access_token: string }>("/api/v1/auth/login", {
         method: "POST",
         body: JSON.stringify({ email, password }),
@@ -87,20 +98,41 @@ function LoginForm() {
                   />
                 </div>
 
-                <div className="space-y-1.5">
-                  <label htmlFor="password" className="block text-sm font-bold text-[#14121B]">
-                    Password
-                  </label>
-                  <Input
-                    id="password"
-                    type="password"
-                    required
-                    autoComplete="current-password"
-                    placeholder="Enter your password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                  />
-                </div>
+                {!forgotMode && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label htmlFor="password" className="block text-sm font-bold text-[#14121B]">
+                        Password
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setForgotMode(true);
+                          setError("");
+                          setResetNotice("");
+                        }}
+                        className="text-xs font-bold text-[#4B2BFF] hover:text-[#D8310E] cursor-pointer"
+                      >
+                        Forgot password?
+                      </button>
+                    </div>
+                    <Input
+                      id="password"
+                      type="password"
+                      required
+                      autoComplete="current-password"
+                      placeholder="Enter your password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                    />
+                  </div>
+                )}
+
+                {resetNotice && (
+                  <div className="rounded-xl border-2 border-[#14121B] bg-[#E2FCEF] px-3.5 py-2.5 text-xs font-bold text-[#055C42]">
+                    {resetNotice}
+                  </div>
+                )}
 
                 {error && (
                   <div className="rounded-xl border-2 border-[#BE123C] bg-[#FFF0F3] px-3.5 py-2.5 text-xs font-bold text-[#9F1239]">
@@ -112,15 +144,29 @@ function LoginForm() {
                   {loading ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      Signing in...
+                      {forgotMode ? "Sending link..." : "Signing in..."}
                     </>
                   ) : (
                     <>
-                      Sign In
+                      {forgotMode ? "Send Password Reset Link" : "Sign In"}
                       <ArrowRight className="h-4 w-4" />
                     </>
                   )}
                 </Button>
+
+                {forgotMode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotMode(false);
+                      setError("");
+                      setResetNotice("");
+                    }}
+                    className="w-full text-center text-xs font-bold text-[#4D4A5E] hover:text-[#14121B] cursor-pointer"
+                  >
+                    Back to Sign In
+                  </button>
+                )}
               </form>
 
               <div className="mt-6 flex items-center gap-2 border-t-2 border-[#14121B]/10 pt-4 text-xs font-medium text-[#4D4A5E]">

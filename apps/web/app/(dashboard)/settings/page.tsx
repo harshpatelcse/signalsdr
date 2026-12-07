@@ -1,13 +1,13 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Ban, CheckCircle2, KeyRound, Loader2, RefreshCw, Shield, Trash2 } from "lucide-react";
+import { Ban, CheckCircle2, Copy, KeyRound, Loader2, Lock, RefreshCw, Shield, Trash2, Webhook } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { apiRequest } from "@/lib/api";
+import { API_BASE, apiRequest } from "@/lib/api";
 
 const BYOK_FIELDS = [
   { key: "gemini_api_key", label: "Google Gemini API Key (AI Studio)" },
@@ -25,6 +25,9 @@ export default function SettingsPage() {
   const [suppressionText, setSuppressionText] = useState("");
   const [savingKeys, setSavingKeys] = useState(false);
   const [addingSup, setAddingSup] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [updatingPw, setUpdatingPw] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
 
@@ -96,6 +99,28 @@ export default function SettingsPage() {
     await loadOverview();
   }
 
+  async function handleChangePassword(e: React.FormEvent) {
+    e.preventDefault();
+    setUpdatingPw(true);
+    setError("");
+    setFeedback("");
+    try {
+      await apiRequest("/api/v1/auth/change-password", {
+        method: "POST",
+        body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+      });
+      setCurrentPassword("");
+      setNewPassword("");
+      setFeedback("Password updated cleanly.");
+    } catch (err: any) {
+      setError(err.message || "Failed to update password.");
+    } finally {
+      setUpdatingPw(false);
+    }
+  }
+
+  const fullWebhookUrl = overview?.webhook_path ? `${API_BASE}${overview.webhook_path}` : "";
+
   return (
     <div className="space-y-8">
       <div>
@@ -118,6 +143,103 @@ export default function SettingsPage() {
           {error}
         </div>
       )}
+
+      {/* Workspace Usage, Bounce Webhook & Security Strip */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <Card className="lg:col-span-7">
+          <CardHeader>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle className="flex items-center gap-2">
+                <span className="inline-flex rounded-lg border-2 border-[#14121B] bg-[#14EB9B] p-1.5 text-[#14121B]">
+                  <Webhook className="h-4 w-4" strokeWidth={2} />
+                </span>
+                Workspace Quotas &amp; Provider Webhook
+              </CardTitle>
+              <Badge variant="violet">{overview?.workspace?.plan_tier || "FREE"} PLAN</Badge>
+            </div>
+            <CardDescription>
+              Zero-key usage telemetry and signed webhook URL for send-only bounce &amp; complaint auto-suppression (Brevo / Resend).
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="rounded-xl border-2 border-[#14121B] bg-[#FAF7F0] p-3">
+                <p className="text-[11px] font-bold uppercase text-[#4D4A5E]">Sent Today</p>
+                <p className="font-mono text-lg font-extrabold text-[#14121B]">
+                  {overview?.usage?.sent_today ?? 0}/{overview?.usage?.daily_send_cap ?? 30}
+                </p>
+              </div>
+              <div className="rounded-xl border-2 border-[#14121B] bg-[#FAF7F0] p-3">
+                <p className="text-[11px] font-bold uppercase text-[#4D4A5E]">Total Leads</p>
+                <p className="font-mono text-lg font-extrabold text-[#14121B]">{overview?.usage?.total_leads ?? 0}</p>
+              </div>
+              <div className="rounded-xl border-2 border-[#14121B] bg-[#FAF7F0] p-3">
+                <p className="text-[11px] font-bold uppercase text-[#4D4A5E]">Campaigns</p>
+                <p className="font-mono text-lg font-extrabold text-[#14121B]">{overview?.usage?.total_campaigns ?? 0}</p>
+              </div>
+              <div className="rounded-xl border-2 border-[#14121B] bg-[#FAF7F0] p-3">
+                <p className="text-[11px] font-bold uppercase text-[#4D4A5E]">Active Inboxes</p>
+                <p className="font-mono text-lg font-extrabold text-[#055C42]">{overview?.usage?.active_inboxes ?? 0}</p>
+              </div>
+            </div>
+
+            {fullWebhookUrl && (
+              <div className="rounded-xl border-2 border-[#14121B] bg-[#EDE9FF]/50 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-[#14121B]">Brevo / Resend Bounce Webhook URL</p>
+                  <p className="truncate font-mono text-[11px] text-[#4D4A5E]">{fullWebhookUrl}</p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(fullWebhookUrl);
+                    setFeedback("Copied provider webhook URL to clipboard.");
+                  }}
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  Copy URL
+                </Button>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card className="lg:col-span-5">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <span className="inline-flex rounded-lg border-2 border-[#14121B] bg-[#FFD22B] p-1.5 text-[#14121B]">
+                <Lock className="h-4 w-4" strokeWidth={2} />
+              </span>
+              Account Security
+            </CardTitle>
+            <CardDescription>Rotate your workspace login password cleanly anytime.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form onSubmit={handleChangePassword} className="space-y-3">
+              <Input
+                type="password"
+                required
+                placeholder="Current password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+              />
+              <Input
+                type="password"
+                required
+                minLength={8}
+                placeholder="New password (min 8 chars)"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+              />
+              <Button type="submit" size="sm" disabled={updatingPw}>
+                {updatingPw ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Update Password"}
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* BYOK Key Vault */}

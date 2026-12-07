@@ -152,9 +152,10 @@ def _build_outreach_email_message(
     to_email: str,
     subject: str,
     body_text: str,
-    unsubscribe_url: str,
+    unsubscribe_url: str = "",
     in_reply_to: Optional[str] = None,
     references: Optional[str] = None,
+    include_unsubscribe_footer: bool = True,
 ) -> Tuple[str, EmailMessage]:
     domain = from_email.split("@", 1)[1] if "@" in from_email else "signalsdr.local"
     message_id = f"<{uuid.uuid4().hex}@{domain}>"
@@ -164,15 +165,18 @@ def _build_outreach_email_message(
     msg["To"] = to_email
     msg["Subject"] = subject
     msg["Message-ID"] = message_id
-    msg["List-Unsubscribe"] = f"<{unsubscribe_url}>"
-    msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+    if unsubscribe_url:
+        msg["List-Unsubscribe"] = f"<{unsubscribe_url}>"
+        msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
 
     if in_reply_to:
         msg["In-Reply-To"] = in_reply_to
         msg["References"] = references or in_reply_to
 
-    footer = f"\n\n---\nDon't want these emails? Reply STOP or unsubscribe here: {unsubscribe_url}"
-    msg.set_content(body_text.rstrip() + footer, subtype="plain", charset="utf-8")
+    body = body_text.rstrip()
+    if include_unsubscribe_footer and unsubscribe_url:
+        body += f"\n\n---\nDon't want these emails? Reply STOP or unsubscribe here: {unsubscribe_url}"
+    msg.set_content(body, subtype="plain", charset="utf-8")
     return message_id, msg
 
 
@@ -186,9 +190,10 @@ async def send_smtp_email(
     to_email: str,
     subject: str,
     body_text: str,
-    unsubscribe_url: str,
+    unsubscribe_url: str = "",
     in_reply_to: Optional[str] = None,
     references: Optional[str] = None,
+    include_unsubscribe_footer: bool = True,
 ) -> str:
     """
     Sends a plain-text-first email with compliant headers and sticky threading.
@@ -203,6 +208,7 @@ async def send_smtp_email(
         unsubscribe_url=unsubscribe_url,
         in_reply_to=in_reply_to,
         references=references,
+        include_unsubscribe_footer=include_unsubscribe_footer,
     )
 
     use_tls = smtp_port == 465
@@ -269,9 +275,10 @@ async def send_gmail_api_email(
     to_email: str,
     subject: str,
     body_text: str,
-    unsubscribe_url: str,
+    unsubscribe_url: str = "",
     in_reply_to: Optional[str] = None,
     references: Optional[str] = None,
+    include_unsubscribe_footer: bool = True,
 ) -> Tuple[str, Dict[str, Any]]:
     """Sends a compliant plain-text email via Gmail REST API using OAuth2 without an App Password."""
     access_token, updated_creds = await _ensure_google_access_token(creds, client_id, client_secret)
@@ -284,6 +291,7 @@ async def send_gmail_api_email(
         unsubscribe_url=unsubscribe_url,
         in_reply_to=in_reply_to,
         references=references,
+        include_unsubscribe_footer=include_unsubscribe_footer,
     )
     raw_b64 = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
     async with httpx.AsyncClient(timeout=20.0) as client:

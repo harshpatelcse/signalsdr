@@ -432,3 +432,61 @@ async def test_generate_personalized_sequence_handles_string_enrichment(monkeypa
     assert len(res["emails"]) == 1
     assert res["emails"][0]["subject"] == "soc2 workflow"
     get_settings.cache_clear()
+
+
+def test_password_reset_token_single_use_and_webhook_token():
+    from app.core.security import (
+        create_password_reset_token,
+        create_webhook_token,
+        decode_password_reset_token,
+        decode_webhook_token,
+        password_fingerprint,
+    )
+
+    h1 = hash_password("InitialSecret123!")
+    fp1 = password_fingerprint(h1)
+    tok = create_password_reset_token("user-1", "harsh@example.com", fp1)
+    claims = decode_password_reset_token(tok)
+    assert claims["sub"] == "user-1"
+    assert claims["pw_fp"] == fp1
+
+    h2 = hash_password("UpdatedSecret456!")
+    assert password_fingerprint(h2) != fp1
+
+    wh_tok = create_webhook_token("ws-42")
+    wh_claims = decode_webhook_token(wh_tok)
+    assert wh_claims["workspace_id"] == "ws-42"
+
+
+@pytest.mark.asyncio
+async def test_rate_limiter_enforces_limit_and_window():
+    from app.core.rate_limit import check_rate_limit, match_rate_limit_rule
+
+    assert match_rate_limit_rule("POST", "/api/v1/auth/login") is not None
+    assert match_rate_limit_rule("GET", "/health") is None
+
+    scope = f"unit_test_{int(datetime.now(timezone.utc).timestamp())}"
+    ok1, rem1, _ = await check_rate_limit(scope, "127.0.0.1", limit=2, window_seconds=60)
+    ok2, rem2, _ = await check_rate_limit(scope, "127.0.0.1", limit=2, window_seconds=60)
+    ok3, rem3, retry3 = await check_rate_limit(scope, "127.0.0.1", limit=2, window_seconds=60)
+    assert ok1 is True and rem1 == 1
+    assert ok2 is True and rem2 == 0
+    assert ok3 is False and rem3 == 0 and retry3 >= 1
+
+
+def test_parse_email_event_payload_brevo_and_resend():
+    from app.routers.webhooks import parse_email_event_payload
+
+    brevo_payload = [
+        {"event": "hard_bounce", "email": "Dead@Acme.com", "reason": "550 User unknown"},
+        {"event": "delivered", "email": "ok@acme.com"},
+        {"event": "spam", "email": "Complaint@Beta.io"},
+    ]
+    parsed = parse_email_event_payload(brevo_payload)
+    assert len(parsed) == 2
+    assert parsed[0][0] == "dead@acme.com" and parsed[0][1] == "BOUNCE"
+    assert parsed[1][0] == "complaint@beta.io" and parsed[1][1] == "UNSUBSCRIBE"
+
+    resend_payload = {"type": "email.bounced", "data": {"to": ["bad@gamma.dev"]}}
+    parsed_resend = parse_email_event_payload(resend_payload)
+    assert parsed_resend == [("bad@gamma.dev", "BOUNCE", "Provider bounce webhook (email.bounced)")]

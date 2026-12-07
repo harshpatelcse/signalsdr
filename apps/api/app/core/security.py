@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
@@ -94,6 +95,59 @@ def decode_oauth_state_token(token: str) -> Dict[str, Any]:
         return data
     except jwt.PyJWTError as exc:
         raise HTTPException(status_code=400, detail="Invalid or expired Google OAuth session state") from exc
+
+
+def password_fingerprint(password_hash: str) -> str:
+    """Short hash of the stored bcrypt hash so password-reset tokens become single-use."""
+    return hashlib.sha256((password_hash or "").encode("utf-8")).hexdigest()[:16]
+
+
+def create_password_reset_token(user_id: str, email: str, pw_fp: str) -> str:
+    settings = get_settings()
+    now = datetime.now(timezone.utc)
+    payload = {
+        "purpose": "password_reset",
+        "sub": user_id,
+        "email": email.lower(),
+        "pw_fp": pw_fp,
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(minutes=15)).timestamp()),
+    }
+    return jwt.encode(payload, settings.APP_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+
+
+def decode_password_reset_token(token: str) -> Dict[str, Any]:
+    settings = get_settings()
+    try:
+        data = jwt.decode(token, settings.APP_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+        if data.get("purpose") != "password_reset":
+            raise HTTPException(status_code=400, detail="Invalid reset token purpose")
+        return data
+    except jwt.PyJWTError as exc:
+        raise HTTPException(status_code=400, detail="Invalid or expired password reset link.") from exc
+
+
+def create_webhook_token(workspace_id: str) -> str:
+    settings = get_settings()
+    now = datetime.now(timezone.utc)
+    payload = {
+        "purpose": "email_events_webhook",
+        "workspace_id": workspace_id,
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(days=3650)).timestamp()),
+    }
+    return jwt.encode(payload, settings.APP_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+
+
+def decode_webhook_token(token: str) -> Dict[str, Any]:
+    settings = get_settings()
+    try:
+        data = jwt.decode(token, settings.APP_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+        if data.get("purpose") != "email_events_webhook":
+            raise HTTPException(status_code=401, detail="Invalid webhook token purpose")
+        return data
+    except jwt.PyJWTError as exc:
+        raise HTTPException(status_code=401, detail="Invalid webhook token") from exc
 
 
 def decode_auth_token(token: str) -> Dict[str, Any]:

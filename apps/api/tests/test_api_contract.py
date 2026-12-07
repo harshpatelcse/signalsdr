@@ -11,6 +11,10 @@ def test_api_contract_routes_registered():
         "/api/v1/auth/register",
         "/api/v1/auth/login",
         "/api/v1/auth/me",
+        "/api/v1/auth/profile",
+        "/api/v1/auth/change-password",
+        "/api/v1/auth/forgot-password",
+        "/api/v1/auth/reset-password",
         "/api/v1/context/ingest",
         "/api/v1/context/{profile_id}/answer",
         "/api/v1/context/{profile_id}/icp",
@@ -32,6 +36,7 @@ def test_api_contract_routes_registered():
         "/api/v1/replies/{reply_id}/ai-draft",
         "/api/v1/replies/{reply_id}/send",
         "/api/v1/unsubscribe/{token}",
+        "/api/v1/webhooks/email-events",
         "/api/v1/settings/byok",
         "/api/v1/settings/suppression",
     ]

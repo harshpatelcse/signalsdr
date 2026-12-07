@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 
 from app.core.config import get_settings
 from app.core.database import apply_migrations_if_needed, close_db_pool, get_pool, init_db_pool
+from app.core.rate_limit import rate_limit_middleware
 from app.core.redis_client import close_redis, get_redis, init_redis
 from app.routers import auth, campaigns, context, inboxes, leads, replies, settings as settings_router, webhooks
 from app.workers.embedded import start_embedded_workers, stop_embedded_workers
@@ -46,10 +47,12 @@ def create_app() -> FastAPI:
     cfg = get_settings()
     app = FastAPI(
         title=cfg.APP_NAME,
-        version="1.0.5",
+        version="1.0.6",
         description="All-in-One Autonomous B2B AI SDR Platform API",
         lifespan=lifespan,
     )
+
+    app.middleware("http")(rate_limit_middleware)
 
     app.add_middleware(
         CORSMiddleware,

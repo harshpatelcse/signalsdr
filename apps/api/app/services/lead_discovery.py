@@ -6,7 +6,7 @@ import io
 import json
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import quote_plus, unquote, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
@@ -244,6 +244,42 @@ async def _discover_github_companies(query_spec: Dict[str, Any], limit: int = 5)
     return out
 
 
+async def _discover_clearbit_companies(query_spec: Dict[str, Any], limit: int = 3) -> List[Dict[str, Any]]:
+    """Zero-key B2B company domain lookup via Clearbit public autocomplete endpoint."""
+    terms = (query_spec.get("keywords") or query_spec.get("industries") or ["software"])[:2]
+    out: List[Dict[str, Any]] = []
+    seen: Set[str] = set()
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            for term in terms:
+                resp = await client.get(
+                    "https://autocomplete.clearbit.com/v1/companies/suggest",
+                    params={"query": str(term)[:50]},
+                )
+                if resp.status_code != 200:
+                    continue
+                for item in resp.json() or []:
+                    dom = str(item.get("domain") or "").strip().lower().lstrip("www.")
+                    name = str(item.get("name") or "").strip()
+                    if not dom or "." not in dom or dom in seen:
+                        continue
+                    seen.add(dom)
+                    out.append(
+                        {
+                            "company_name": name or dom.split(".")[0].capitalize(),
+                            "domain": dom,
+                            "target_job_title": (query_spec.get("titles") or ["Head of Growth"])[0],
+                            "match_reason": f"Matched B2B company directory profile ({name or dom}) for '{term}'.",
+                            "from_ai": True,
+                        }
+                    )
+                    if len(out) >= limit:
+                        return out
+    except Exception:
+        return out
+    return out
+
+
 async def _discover_hn_companies(query_spec: Dict[str, Any], limit: int = 4) -> List[Dict[str, Any]]:
     """Zero-key startup discovery via HackerNews Algolia Show-HN public search."""
     keywords = " ".join((query_spec.get("keywords") or query_spec.get("industries") or ["B2B SaaS"])[:2])
@@ -278,6 +314,42 @@ async def _discover_hn_companies(query_spec: Dict[str, Any], limit: int = 4) -> 
                     break
     except Exception:
         return []
+    return out
+
+
+async def _discover_clearbit_companies(query_spec: Dict[str, Any], limit: int = 3) -> List[Dict[str, Any]]:
+    """Zero-key B2B company domain lookup via Clearbit public autocomplete endpoint."""
+    terms = (query_spec.get("keywords") or query_spec.get("industries") or ["software"])[:2]
+    out: List[Dict[str, Any]] = []
+    seen: Set[str] = set()
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            for term in terms:
+                resp = await client.get(
+                    "https://autocomplete.clearbit.com/v1/companies/suggest",
+                    params={"query": str(term)[:50]},
+                )
+                if resp.status_code != 200:
+                    continue
+                for item in resp.json() or []:
+                    dom = str(item.get("domain") or "").strip().lower().lstrip("www.")
+                    name = str(item.get("name") or "").strip()
+                    if not dom or "." not in dom or dom in seen:
+                        continue
+                    seen.add(dom)
+                    out.append(
+                        {
+                            "company_name": name or dom.split(".")[0].capitalize(),
+                            "domain": dom,
+                            "target_job_title": (query_spec.get("titles") or ["Head of Growth"])[0],
+                            "match_reason": f"Matched B2B company directory profile ({name or dom}) for '{term}'.",
+                            "from_ai": True,
+                        }
+                    )
+                    if len(out) >= limit:
+                        return out
+    except Exception:
+        return out
     return out
 
 
@@ -405,13 +477,16 @@ async def _scrape_domain_contacts(
             async with httpx.AsyncClient(timeout=5.0, follow_redirects=True) as local_client:
                 return await local_client.get(u, headers=headers)
 
-        for path in ("", "/contact"):
+        for path in ("", "/contact", "/about", "/team"):
+            if found_leads and path in ("/about", "/team"):
+                break
             url = f"https://{dom}{path}"
             try:
                 resp = await _get(url)
                 if not resp or resp.status_code >= 400:
                     continue
-                for em in email_re.findall(resp.text[:150_000]):
+                decoded_text = unquote(resp.text[:150_000])
+                for em in email_re.findall(decoded_text):
                     em_l = em.lower()
                     if em_l.endswith((".png", ".jpg", ".jpeg", ".svg", ".webp", ".css", ".js", ".woff2", ".gif")):
                         continue
@@ -569,7 +644,8 @@ async def discover_leads_hybrid(
             )
             gh_task = _discover_github_companies(query_spec, limit=3)
             hn_task = _discover_hn_companies(query_spec, limit=3)
-            ai_res, gh_res, hn_res = await asyncio.gather(ai_task, gh_task, hn_task)
+            cb_task = _discover_clearbit_companies(query_spec, limit=3)
+            ai_res, gh_res, hn_res, cb_res = await asyncio.gather(ai_task, gh_task, hn_task, cb_task)
             if ai_res:
                 ai_companies.extend(ai_res)
                 sources_used.append("ai_problem_match")
@@ -579,6 +655,9 @@ async def discover_leads_hybrid(
             if hn_res:
                 ai_companies.extend(hn_res)
                 sources_used.append("hackernews_algolia")
+            if cb_res:
+                ai_companies.extend(cb_res)
+                sources_used.append("clearbit_public")
 
         web_leads = await _open_source_web_discovery(
             query_spec=query_spec,

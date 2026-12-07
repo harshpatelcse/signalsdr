@@ -6,10 +6,11 @@ from typing import Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
+from app.core.config import get_settings
 from app.core.crypto import mask_secret, vault
 from app.core.database import get_db_connection
 from app.core.redis_client import close_circuit
-from app.core.security import AuthContext, get_current_auth
+from app.core.security import AuthContext, create_webhook_token, get_current_auth
 from app.services.llm_router import DEFAULT_PROVIDER_ORDER, get_llm_health_snapshot
 
 router = APIRouter(prefix="/settings", tags=["Settings, BYOK & Suppression"])
@@ -47,13 +48,35 @@ async def get_settings_overview(auth: AuthContext = Depends(get_current_auth)):
             "SELECT * FROM background_jobs WHERE workspace_id = $1::uuid ORDER BY created_at DESC LIMIT 20",
             auth.workspace_id,
         )
+        usage = await conn.fetchrow(
+            """
+            SELECT
+                (SELECT COUNT(*) FROM leads WHERE workspace_id = $1::uuid) AS total_leads,
+                (SELECT COUNT(*) FROM campaigns WHERE workspace_id = $1::uuid) AS total_campaigns,
+                (SELECT COUNT(*) FROM email_accounts WHERE workspace_id = $1::uuid AND health_status = 'ACTIVE') AS active_inboxes,
+                (SELECT COALESCE(SUM(daily_limit), 0) FROM email_accounts WHERE workspace_id = $1::uuid AND health_status = 'ACTIVE') AS inbox_daily_cap,
+                (SELECT COUNT(*) FROM outreach_emails WHERE workspace_id = $1::uuid AND status = 'SENT' AND sent_at >= date_trunc('day', now())) AS sent_today
+            """,
+            auth.workspace_id,
+        )
 
+    cfg = get_settings()
+    webhook_token = create_webhook_token(auth.workspace_id)
+    webhook_path = f"{cfg.API_V1_PREFIX}/webhooks/email-events?token={webhook_token}"
     decrypted = vault.decrypt_dict(ws["byok_keys_encrypted"]) if ws and ws["byok_keys_encrypted"] else {}
     masked = {k: mask_secret(v) for k, v in decrypted.items() if v}
     llm_health = await get_llm_health_snapshot(decrypted)
 
     return {
         "workspace": {"id": str(ws["id"]), "name": ws["name"], "plan_tier": ws["plan_tier"]},
+        "usage": {
+            "total_leads": int(usage["total_leads"] or 0),
+            "total_campaigns": int(usage["total_campaigns"] or 0),
+            "active_inboxes": int(usage["active_inboxes"] or 0),
+            "sent_today": int(usage["sent_today"] or 0),
+            "daily_send_cap": max(int(usage["inbox_daily_cap"] or 0), 30),
+        },
+        "webhook_path": webhook_path,
         "byok_masked": masked,
         "llm_health": llm_health,
         "suppression_list": [

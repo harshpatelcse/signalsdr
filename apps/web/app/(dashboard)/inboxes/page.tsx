@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
   CheckCircle2,
+  Copy,
   Inbox,
   Loader2,
   Pause,
@@ -17,7 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { apiRequest } from "@/lib/api";
+import { API_BASE, apiRequest } from "@/lib/api";
 
 const PROVIDER_PRESETS: Record<
   string,
@@ -82,6 +83,7 @@ export default function InboxesPage() {
   const [selectedProvider, setSelectedProvider] = useState<string>("brevo");
   const [googleOAuthReady, setGoogleOAuthReady] = useState(false);
   const [startingGoogleOAuth, setStartingGoogleOAuth] = useState(false);
+  const [webhookUrl, setWebhookUrl] = useState("");
   const [inboxes, setInboxes] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState(false);
@@ -122,6 +124,12 @@ export default function InboxesPage() {
 
     apiRequest<{ configured: boolean }>("/api/v1/inboxes/oauth/google/status")
       .then((res) => setGoogleOAuthReady(Boolean(res.configured)))
+      .catch(() => {});
+
+    apiRequest<{ webhook_path?: string }>("/api/v1/settings/overview")
+      .then((res) => {
+        if (res?.webhook_path) setWebhookUrl(`${API_BASE}${res.webhook_path}`);
+      })
       .catch(() => {});
 
     refreshInboxes().finally(() => setLoading(false));
@@ -582,6 +590,31 @@ export default function InboxesPage() {
           </form>
         </CardContent>
       </Card>
+
+      {/* Send-Only Bounce Webhook Strip */}
+      {webhookUrl && (
+        <div className="rounded-2xl border-2 border-[#14121B] bg-[#EDE9FF]/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs font-extrabold uppercase tracking-wider text-[#371AD6]">
+              Send-Only Relay Bounce &amp; Complaint Webhook (Brevo / Resend)
+            </p>
+            <p className="mt-0.5 truncate font-mono text-xs text-[#14121B]">{webhookUrl}</p>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              navigator.clipboard?.writeText(webhookUrl);
+              setFeedback("Copied bounce webhook URL to clipboard.");
+            }}
+            className="shrink-0"
+          >
+            <Copy className="h-3.5 w-3.5" />
+            Copy Webhook URL
+          </Button>
+        </div>
+      )}
 
       {/* Connected Inboxes List */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

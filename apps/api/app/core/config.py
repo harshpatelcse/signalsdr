@@ -57,12 +57,20 @@ class Settings(BaseSettings):
 
     # Concurrency & Safety Controls
     ENABLE_EMBEDDED_WORKERS: bool = False
+    ENABLE_RATE_LIMITING: bool = True
     MAX_BROWSER_PAGES: int = 4
     IMAP_POLL_INTERVAL_SECONDS: int = 300
     MAIL_DISPATCH_INTERVAL_SECONDS: int = 60
     DEFAULT_DAILY_SEND_CAP: int = 30
     BOUNCE_AUTO_PAUSE_THRESHOLD: float = 0.05
     MAX_UPLOAD_BYTES: int = 10 * 1024 * 1024  # 10 MB
+
+    # Optional Transactional System SMTP (used as fallback for password-reset emails)
+    SYSTEM_SMTP_HOST: str = ""
+    SYSTEM_SMTP_PORT: int = 587
+    SYSTEM_SMTP_USER: str = ""
+    SYSTEM_SMTP_PASSWORD: str = ""
+    SYSTEM_FROM_EMAIL: str = ""
 
     @property
     def cors_origin_list(self) -> List[str]:
