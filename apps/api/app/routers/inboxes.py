@@ -1,19 +1,37 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any, Dict, Optional
+from urllib.parse import quote_plus, urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, status
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr, Field
 
 from app.core.config import get_settings
 from app.core.crypto import vault
 from app.core.database import get_db_connection
 from app.core.redis_client import get_daily_sent_count
-from app.core.security import AuthContext, get_current_auth
+from app.core.security import (
+    AuthContext,
+    create_oauth_state_token,
+    decode_oauth_state_token,
+    get_current_auth,
+)
 from app.services.dns_checker import check_domain_dns_health
-from app.services.mailer import send_smtp_email, verify_smtp_imap_login
+from app.services.mailer import send_gmail_api_email, send_smtp_email, verify_smtp_imap_login
 from app.workers.q_mail_io import sync_single_inbox
+
+GOOGLE_OAUTH_SCOPES = " ".join(
+    [
+        "https://www.googleapis.com/auth/gmail.send",
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/userinfo.email",
+        "https://www.googleapis.com/auth/userinfo.profile",
+    ]
+)
 
 router = APIRouter(prefix="/inboxes", tags=["Subdomain Inboxes & DNS"])
 
@@ -167,6 +185,146 @@ async def connect_inbox(
         return await _serialize_inbox(row, conn)
 
 
+def _resolve_google_redirect_uri(request: Request) -> str:
+    settings = get_settings()
+    if settings.GOOGLE_OAUTH_REDIRECT_URI:
+        return settings.GOOGLE_OAUTH_REDIRECT_URI
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    return f"{proto}://{host}{settings.API_V1_PREFIX}/inboxes/oauth/google/callback"
+
+
+@router.get("/oauth/google/status")
+async def google_oauth_status():
+    settings = get_settings()
+    return {"configured": bool(settings.GOOGLE_CLIENT_ID and settings.GOOGLE_CLIENT_SECRET)}
+
+
+@router.get("/oauth/google/start")
+async def start_google_inbox_oauth(
+    request: Request,
+    frontend_origin: Optional[str] = None,
+    auth: AuthContext = Depends(get_current_auth),
+):
+    settings = get_settings()
+    if not settings.GOOGLE_CLIENT_ID or not settings.GOOGLE_CLIENT_SECRET:
+        raise HTTPException(
+            status_code=400,
+            detail="Google OAuth Client is not configured on the API server yet (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET).",
+        )
+    redirect_uri = _resolve_google_redirect_uri(request)
+    fe_url = (frontend_origin or settings.FRONTEND_URL).rstrip("/")
+    state = create_oauth_state_token(auth.workspace_id, fe_url, redirect_uri)
+    params = urlencode(
+        {
+            "client_id": settings.GOOGLE_CLIENT_ID,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": GOOGLE_OAUTH_SCOPES,
+            "access_type": "offline",
+            "prompt": "consent",
+            "include_granted_scopes": "true",
+            "state": state,
+        }
+    )
+    return {"auth_url": f"https://accounts.google.com/o/oauth2/v2/auth?{params}", "redirect_uri": redirect_uri}
+
+
+@router.get("/oauth/google/callback")
+async def google_inbox_oauth_callback(
+    code: Optional[str] = None,
+    state: Optional[str] = None,
+    error: Optional[str] = None,
+):
+    settings = get_settings()
+    if not state:
+        return RedirectResponse(url=f"{settings.FRONTEND_URL.rstrip('/')}/inboxes?oauth_error=missing_state")
+
+    claims = decode_oauth_state_token(state)
+    fe_url = (claims.get("frontend_url") or settings.FRONTEND_URL).rstrip("/")
+    workspace_id = str(claims["workspace_id"])
+    redirect_uri = str(claims["redirect_uri"])
+
+    if error or not code:
+        return RedirectResponse(url=f"{fe_url}/inboxes?oauth_error={quote_plus(error or 'cancelled')}")
+
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        tok_resp = await client.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "code": code,
+                "client_id": settings.GOOGLE_CLIENT_ID,
+                "client_secret": settings.GOOGLE_CLIENT_SECRET,
+                "redirect_uri": redirect_uri,
+                "grant_type": "authorization_code",
+            },
+        )
+        if tok_resp.status_code >= 400:
+            return RedirectResponse(
+                url=f"{fe_url}/inboxes?oauth_error={quote_plus('token_exchange_failed')}"
+            )
+        tok = tok_resp.json()
+        access_token = str(tok.get("access_token") or "")
+        refresh_token = str(tok.get("refresh_token") or "")
+
+        prof_resp = await client.get(
+            "https://www.googleapis.com/oauth2/v2/userinfo",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        if prof_resp.status_code >= 400:
+            return RedirectResponse(
+                url=f"{fe_url}/inboxes?oauth_error={quote_plus('profile_fetch_failed')}"
+            )
+        prof = prof_resp.json()
+
+    gmail_email = str(prof.get("email") or "").strip().lower()
+    sender_name = str(prof.get("name") or gmail_email.split("@")[0]).strip()
+    if not gmail_email or "@" not in gmail_email:
+        return RedirectResponse(url=f"{fe_url}/inboxes?oauth_error=missing_email")
+
+    domain = gmail_email.split("@", 1)[1]
+    dns_report = await check_domain_dns_health(domain, dkim_selector="google")
+    creds_payload = {
+        "auth_type": "oauth2_google",
+        "email": gmail_email,
+        "access_token": access_token,
+        "refresh_token": refresh_token,
+        "expires_at": int(time.time() + int(tok.get("expires_in") or 3500)),
+    }
+    encrypted_creds = vault.encrypt_dict(creds_payload)
+
+    async with get_db_connection(workspace_id) as conn:
+        await conn.execute(
+            """
+            INSERT INTO email_accounts (
+                workspace_id, email, sender_name, domain,
+                smtp_host, smtp_port, imap_host, imap_port,
+                credentials_encrypted, daily_limit, min_gap_seconds,
+                dkim_selector, dns_status, health_status
+            )
+            VALUES ($1::uuid, $2, $3, $4, 'gmail-api', 443, 'gmail-api', 443, $5, 30, 300, 'google', $6::jsonb, 'ACTIVE')
+            ON CONFLICT (workspace_id, email)
+            DO UPDATE SET
+                sender_name = EXCLUDED.sender_name,
+                smtp_host = 'gmail-api',
+                smtp_port = 443,
+                imap_host = 'gmail-api',
+                imap_port = 443,
+                credentials_encrypted = EXCLUDED.credentials_encrypted,
+                dns_status = EXCLUDED.dns_status,
+                health_status = 'ACTIVE'
+            """,
+            workspace_id,
+            gmail_email,
+            sender_name,
+            domain,
+            encrypted_creds,
+            json.dumps(dns_report),
+        )
+
+    return RedirectResponse(url=f"{fe_url}/inboxes?connected={quote_plus(gmail_email)}")
+
+
 @router.post("/{inbox_id}/check-dns")
 async def recheck_inbox_dns(inbox_id: str, auth: AuthContext = Depends(get_current_auth)):
     async with get_db_connection(auth.workspace_id) as conn:
@@ -265,18 +423,38 @@ async def send_test_email(
         f"via SignalSDR ({row['smtp_host']}:{row['smtp_port']}).\n\nEverything is authenticated and ready for outreach."
     )
     try:
-        msg_id = await send_smtp_email(
-            smtp_host=row["smtp_host"],
-            smtp_port=int(row["smtp_port"]),
-            username=creds.get("username") or row["email"],
-            password=creds.get("password") or "",
-            from_email=row["email"],
-            sender_name=row["sender_name"],
-            to_email=str(payload.to_email),
-            subject=payload.subject or "SignalSDR Subdomain Deliverability Test",
-            body_text=body,
-            unsubscribe_url=f"{settings.FRONTEND_URL.rstrip('/')}/unsubscribe/test",
-        )
+        if creds.get("auth_type") == "oauth2_google":
+            msg_id, updated_creds = await send_gmail_api_email(
+                creds=creds,
+                client_id=settings.GOOGLE_CLIENT_ID,
+                client_secret=settings.GOOGLE_CLIENT_SECRET,
+                from_email=row["email"],
+                sender_name=row["sender_name"],
+                to_email=str(payload.to_email),
+                subject=payload.subject or "SignalSDR Deliverability Test",
+                body_text=body,
+                unsubscribe_url=f"{settings.FRONTEND_URL.rstrip('/')}/unsubscribe/test",
+            )
+            if updated_creds != creds:
+                async with get_db_connection(auth.workspace_id) as conn:
+                    await conn.execute(
+                        "UPDATE email_accounts SET credentials_encrypted = $2 WHERE id = $1::uuid",
+                        inbox_id,
+                        vault.encrypt_dict(updated_creds),
+                    )
+        else:
+            msg_id = await send_smtp_email(
+                smtp_host=row["smtp_host"],
+                smtp_port=int(row["smtp_port"]),
+                username=creds.get("username") or row["email"],
+                password=creds.get("password") or "",
+                from_email=row["email"],
+                sender_name=row["sender_name"],
+                to_email=str(payload.to_email),
+                subject=payload.subject or "SignalSDR Subdomain Deliverability Test",
+                body_text=body,
+                unsubscribe_url=f"{settings.FRONTEND_URL.rstrip('/')}/unsubscribe/test",
+            )
         return {
             "status": "sent",
             "inbox_email": row["email"],
@@ -284,7 +462,7 @@ async def send_test_email(
             "message_id": msg_id,
         }
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"SMTP test send failed: {exc}") from exc
+        raise HTTPException(status_code=400, detail=f"Email test send failed: {exc}") from exc
 
 
 @router.delete("/{inbox_id}", status_code=status.HTTP_204_NO_CONTENT)

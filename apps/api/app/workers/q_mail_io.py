@@ -17,7 +17,12 @@ from app.core.redis_client import (
     release_inbox_lock,
 )
 from app.core.security import create_unsubscribe_token
-from app.services.mailer import fetch_new_imap_messages, send_smtp_email
+from app.services.mailer import (
+    fetch_new_gmail_api_messages,
+    fetch_new_imap_messages,
+    send_gmail_api_email,
+    send_smtp_email,
+)
 from app.workers.shared import (
     apply_inbound_message_event,
     compute_next_window_time,
@@ -170,20 +175,42 @@ async def dispatch_due_emails(ctx: Dict[str, Any]) -> Dict[str, int]:
             unsub_url = f"{settings.FRONTEND_URL.rstrip('/')}/unsubscribe/{unsub_token}"
 
             try:
-                smtp_message_id = await send_smtp_email(
-                    smtp_host=row["smtp_host"],
-                    smtp_port=int(row["smtp_port"]),
-                    username=creds.get("username") or row["from_email"],
-                    password=creds.get("password") or "",
-                    from_email=row["from_email"],
-                    sender_name=row["sender_name"],
-                    to_email=lead_email,
-                    subject=row["subject"],
-                    body_text=row["body_text"],
-                    unsubscribe_url=unsub_url,
-                    in_reply_to=in_reply_to,
-                    references=references,
-                )
+                if creds.get("auth_type") == "oauth2_google":
+                    smtp_message_id, updated_creds = await send_gmail_api_email(
+                        creds=creds,
+                        client_id=settings.GOOGLE_CLIENT_ID,
+                        client_secret=settings.GOOGLE_CLIENT_SECRET,
+                        from_email=row["from_email"],
+                        sender_name=row["sender_name"],
+                        to_email=lead_email,
+                        subject=row["subject"],
+                        body_text=row["body_text"],
+                        unsubscribe_url=unsub_url,
+                        in_reply_to=in_reply_to,
+                        references=references,
+                    )
+                    if updated_creds != creds:
+                        async with pool.acquire() as conn:
+                            await conn.execute(
+                                "UPDATE email_accounts SET credentials_encrypted = $2 WHERE id = $1::uuid",
+                                inbox_id,
+                                vault.encrypt_dict(updated_creds),
+                            )
+                else:
+                    smtp_message_id = await send_smtp_email(
+                        smtp_host=row["smtp_host"],
+                        smtp_port=int(row["smtp_port"]),
+                        username=creds.get("username") or row["from_email"],
+                        password=creds.get("password") or "",
+                        from_email=row["from_email"],
+                        sender_name=row["sender_name"],
+                        to_email=lead_email,
+                        subject=row["subject"],
+                        body_text=row["body_text"],
+                        unsubscribe_url=unsub_url,
+                        in_reply_to=in_reply_to,
+                        references=references,
+                    )
                 await increment_daily_sent_count(inbox_id, now_utc)
 
                 async with pool.acquire() as conn:
@@ -289,18 +316,35 @@ async def dispatch_due_emails(ctx: Dict[str, Any]) -> Dict[str, int]:
 
 async def sync_single_inbox(inbox_row: Dict[str, Any]) -> Dict[str, Any]:
     pool = get_pool()
+    settings = get_settings()
     inbox_id = str(inbox_row["id"])
     workspace_id = str(inbox_row["workspace_id"])
     creds = vault.decrypt_dict(inbox_row["credentials_encrypted"])
 
-    highest_uid, messages = await fetch_new_imap_messages(
-        imap_host=inbox_row["imap_host"],
-        imap_port=int(inbox_row["imap_port"]),
-        username=creds.get("username") or inbox_row["email"],
-        password=creds.get("password") or "",
-        last_synced_uid=int(inbox_row["last_synced_uid"] or 0),
-        max_batch=100,
-    )
+    if creds.get("auth_type") == "oauth2_google":
+        highest_uid, messages, updated_creds = await fetch_new_gmail_api_messages(
+            creds=creds,
+            client_id=settings.GOOGLE_CLIENT_ID,
+            client_secret=settings.GOOGLE_CLIENT_SECRET,
+            last_synced_uid=int(inbox_row["last_synced_uid"] or 0),
+            max_batch=40,
+        )
+        if updated_creds != creds:
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE email_accounts SET credentials_encrypted = $2 WHERE id = $1::uuid",
+                    inbox_id,
+                    vault.encrypt_dict(updated_creds),
+                )
+    else:
+        highest_uid, messages = await fetch_new_imap_messages(
+            imap_host=inbox_row["imap_host"],
+            imap_port=int(inbox_row["imap_port"]),
+            username=creds.get("username") or inbox_row["email"],
+            password=creds.get("password") or "",
+            last_synced_uid=int(inbox_row["last_synced_uid"] or 0),
+            max_batch=100,
+        )
 
     matched = 0
     for msg in messages:

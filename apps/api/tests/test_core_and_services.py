@@ -300,6 +300,55 @@ async def test_scrape_domain_contacts_filters_placeholder_and_third_party_emails
 
 
 @pytest.mark.asyncio
+async def test_google_oauth_state_and_gmail_api_send_mock():
+    from app.core.security import create_oauth_state_token, decode_oauth_state_token
+    from app.services.mailer import send_gmail_api_email
+
+    st = create_oauth_state_token("ws-123", "https://signalsdr.vercel.app", "https://signalsdr-api.onrender.com/callback")
+    claims = decode_oauth_state_token(st)
+    assert claims["workspace_id"] == "ws-123"
+    assert claims["frontend_url"] == "https://signalsdr.vercel.app"
+
+    class DummyResp:
+        status_code = 200
+        text = "{}"
+
+    posted = {}
+
+    class DummyAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            posted["url"] = url
+            posted["headers"] = headers
+            posted["json"] = json
+            return DummyResp()
+
+    with patch("app.services.mailer.httpx.AsyncClient", DummyAsyncClient):
+        msg_id, _ = await send_gmail_api_email(
+            creds={"auth_type": "oauth2_google", "access_token": "tok-123", "expires_at": 9999999999, "refresh_token": "ref"},
+            client_id="cid",
+            client_secret="csec",
+            from_email="harshemailconfirm@gmail.com",
+            sender_name="Harsh",
+            to_email="hello@skillbun.tech",
+            subject="Hello SkillBun",
+            body_text="Quick note on SkillBun.",
+            unsubscribe_url="https://signalsdr.vercel.app/unsubscribe/test",
+        )
+    assert msg_id.endswith("@gmail.com>")
+    assert "gmail.googleapis.com" in posted["url"]
+    assert "raw" in posted["json"]
+
+
+@pytest.mark.asyncio
 async def test_generate_personalized_sequence_handles_string_enrichment(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-key")
     from app.core.config import get_settings

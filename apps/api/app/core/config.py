@@ -50,6 +50,11 @@ class Settings(BaseSettings):
     DATAGMA_API_KEY: str = ""
     CUFINDER_API_KEY: str = ""
 
+    # Google Gmail OAuth2 (1-Click Connect without App Password)
+    GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CLIENT_SECRET: str = ""
+    GOOGLE_OAUTH_REDIRECT_URI: str = ""
+
     # Concurrency & Safety Controls
     ENABLE_EMBEDDED_WORKERS: bool = False
     MAX_BROWSER_PAGES: int = 4

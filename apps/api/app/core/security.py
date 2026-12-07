@@ -71,6 +71,31 @@ def decode_unsubscribe_token(token: str) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail="Invalid or expired unsubscribe token") from exc
 
 
+def create_oauth_state_token(workspace_id: str, frontend_url: str, redirect_uri: str) -> str:
+    settings = get_settings()
+    now = datetime.now(timezone.utc)
+    payload = {
+        "purpose": "google_inbox_oauth",
+        "workspace_id": workspace_id,
+        "frontend_url": frontend_url,
+        "redirect_uri": redirect_uri,
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(minutes=15)).timestamp()),
+    }
+    return jwt.encode(payload, settings.APP_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+
+
+def decode_oauth_state_token(token: str) -> Dict[str, Any]:
+    settings = get_settings()
+    try:
+        data = jwt.decode(token, settings.APP_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+        if data.get("purpose") != "google_inbox_oauth":
+            raise HTTPException(status_code=400, detail="Invalid OAuth state token purpose")
+        return data
+    except jwt.PyJWTError as exc:
+        raise HTTPException(status_code=400, detail="Invalid or expired Google OAuth session state") from exc
+
+
 def decode_auth_token(token: str) -> Dict[str, Any]:
     settings = get_settings()
     # Try primary app JWT first

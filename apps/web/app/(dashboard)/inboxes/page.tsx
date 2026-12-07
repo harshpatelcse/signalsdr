@@ -22,7 +22,7 @@ const PROVIDER_PRESETS: Record<
   string,
   { label: string; smtp_host: string; smtp_port: number; imap_host: string; imap_port: number }
 > = {
-  google: { label: "Gmail (App Password)", smtp_host: "smtp.gmail.com", smtp_port: 587, imap_host: "imap.gmail.com", imap_port: 993 },
+  google: { label: "Gmail (Google / App Pass)", smtp_host: "smtp.gmail.com", smtp_port: 587, imap_host: "imap.gmail.com", imap_port: 993 },
   zoho: { label: "Zoho Mail", smtp_host: "smtp.zoho.com", smtp_port: 587, imap_host: "imap.zoho.com", imap_port: 993 },
   outlook: { label: "Outlook / M365", smtp_host: "smtp.office365.com", smtp_port: 587, imap_host: "outlook.office365.com", imap_port: 993 },
   custom: { label: "Custom Domain SMTP", smtp_host: "mail.yourdomain.com", smtp_port: 587, imap_host: "mail.yourdomain.com", imap_port: 993 },
@@ -30,6 +30,8 @@ const PROVIDER_PRESETS: Record<
 
 export default function InboxesPage() {
   const [selectedProvider, setSelectedProvider] = useState<string>("google");
+  const [googleOAuthReady, setGoogleOAuthReady] = useState(false);
+  const [startingGoogleOAuth, setStartingGoogleOAuth] = useState(false);
   const [inboxes, setInboxes] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState(false);
@@ -57,8 +59,36 @@ export default function InboxesPage() {
   }
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const connected = params.get("connected");
+    const oauthErr = params.get("oauth_error");
+    if (connected) {
+      setFeedback(`Connected ${connected} via Google 1-Click OAuth! Ready to send & track replies.`);
+    } else if (oauthErr) {
+      setError(`Google connection cancelled or failed: ${oauthErr}`);
+    }
+
+    apiRequest<{ configured: boolean }>("/api/v1/inboxes/oauth/google/status")
+      .then((res) => setGoogleOAuthReady(Boolean(res.configured)))
+      .catch(() => {});
+
     refreshInboxes().finally(() => setLoading(false));
   }, []);
+
+  async function handleConnectWithGoogle() {
+    setStartingGoogleOAuth(true);
+    setError("");
+    try {
+      const origin = encodeURIComponent(window.location.origin);
+      const res = await apiRequest<{ auth_url: string }>(
+        `/api/v1/inboxes/oauth/google/start?frontend_origin=${origin}`
+      );
+      window.location.href = res.auth_url;
+    } catch (err: any) {
+      setError(err.message || "Google OAuth start failed.");
+      setStartingGoogleOAuth(false);
+    }
+  }
 
   function applyPreset(key: string) {
     setSelectedProvider(key);
@@ -228,19 +258,56 @@ export default function InboxesPage() {
 
         <CardContent className="space-y-4">
           {selectedProvider === "google" && (
-            <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-slate-700 space-y-1">
-              <p className="font-semibold text-blue-900">Using Gmail?</p>
-              <p>
-                Google requires a 16-character <strong>App Password</strong> (not your regular login password).{" "}
-                <a
-                  href="https://myaccount.google.com/apppasswords"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="font-semibold text-blue-700 underline"
-                >
-                  Generate your App Password here &rarr;
-                </a>
-              </p>
+            <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-xs text-slate-700 space-y-3">
+              {googleOAuthReady ? (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="font-semibold text-blue-950 text-sm">
+                      Connect Any Normal Google Account in 1 Click
+                    </p>
+                    <p className="text-slate-600 mt-0.5">
+                      Works with any regular @gmail.com account — zero 2FA or App Password setup needed.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    onClick={handleConnectWithGoogle}
+                    disabled={startingGoogleOAuth}
+                    className="shrink-0 bg-blue-600 hover:bg-blue-700"
+                  >
+                    {startingGoogleOAuth ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      "Continue with Google (No App Password)"
+                    )}
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <p className="font-semibold text-blue-900">Using a Normal Gmail Account?</p>
+                  <p>
+                    On standard Gmail, Google only lets you create an App Password after enabling{" "}
+                    <a
+                      href="https://myaccount.google.com/security"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-semibold text-blue-700 underline"
+                    >
+                      2-Step Verification
+                    </a>{" "}
+                    &rarr;{" "}
+                    <a
+                      href="https://myaccount.google.com/apppasswords"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-semibold text-blue-700 underline"
+                    >
+                      App Passwords
+                    </a>{" "}
+                    (or ask admin to set Google OAuth Client credentials on the API server for 1-click sign-in).
+                  </p>
+                </div>
+              )}
             </div>
           )}
 

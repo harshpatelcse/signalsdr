@@ -46,7 +46,7 @@ def create_app() -> FastAPI:
     cfg = get_settings()
     app = FastAPI(
         title=cfg.APP_NAME,
-        version="1.0.2",
+        version="1.0.3",
         description="All-in-One Autonomous B2B AI SDR Platform API",
         lifespan=lifespan,
     )
