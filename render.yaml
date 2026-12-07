@@ -23,9 +23,11 @@ services:
         sync: false
       - key: CORS_ORIGIN_REGEX
         value: "^https://.*\\.vercel\\.app$"
-      - key: GEMINI_API_KEY
-        sync: false
       - key: GROQ_API_KEY
         sync: false
       - key: OPENROUTER_API_KEY
+        sync: false
+      - key: CLOUDFLARE_AI_API_TOKEN
+        sync: false
+      - key: CLOUDFLARE_ACCOUNT_ID
         sync: false

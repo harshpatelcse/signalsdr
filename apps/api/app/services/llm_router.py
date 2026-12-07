@@ -37,13 +37,13 @@ class ProviderCandidate:
 
 
 DEFAULT_PROVIDER_ORDER = [
-    "byok_gemini",
     "byok_groq",
+    "byok_openrouter",
     "byok_openai",
     "byok_anthropic",
-    "byok_openrouter",
-    "gemini_free",
+    "byok_gemini",
     "groq_free",
+    "groq_qwen_free",
     "openrouter_free",
     "cloudflare_free",
 ]
@@ -75,24 +75,24 @@ def build_candidates(byok_keys: Optional[Dict[str, str]] = None) -> List[Provide
     byok = byok_keys or {}
     candidates: List[ProviderCandidate] = []
 
-    if byok.get("gemini_api_key"):
-        candidates.append(
-            ProviderCandidate(
-                provider_id="byok_gemini",
-                label="BYOK Gemini",
-                model="gemini/gemini-2.0-flash",
-                api_key=byok["gemini_api_key"],
-                is_byok=True,
-                rpm_limit=60,
-            )
-        )
     if byok.get("groq_api_key"):
         candidates.append(
             ProviderCandidate(
                 provider_id="byok_groq",
                 label="BYOK Groq",
-                model="groq/llama-3.3-70b-versatile",
+                model="groq/openai/gpt-oss-120b",
                 api_key=byok["groq_api_key"],
+                is_byok=True,
+                rpm_limit=60,
+            )
+        )
+    if byok.get("openrouter_api_key"):
+        candidates.append(
+            ProviderCandidate(
+                provider_id="byok_openrouter",
+                label="BYOK OpenRouter",
+                model="openrouter/openrouter/free",
+                api_key=byok["openrouter_api_key"],
                 is_byok=True,
                 rpm_limit=60,
             )
@@ -119,35 +119,34 @@ def build_candidates(byok_keys: Optional[Dict[str, str]] = None) -> List[Provide
                 rpm_limit=60,
             )
         )
-    if byok.get("openrouter_api_key"):
+    if byok.get("gemini_api_key"):
         candidates.append(
             ProviderCandidate(
-                provider_id="byok_openrouter",
-                label="BYOK OpenRouter",
-                model="openrouter/meta-llama/llama-3.3-70b-instruct:free",
-                api_key=byok["openrouter_api_key"],
+                provider_id="byok_gemini",
+                label="BYOK Gemini",
+                model="gemini/gemini-2.0-flash",
+                api_key=byok["gemini_api_key"],
                 is_byok=True,
                 rpm_limit=60,
             )
         )
 
-    # Platform Free-Tier Waterfall
-    if settings.GEMINI_API_KEY:
-        candidates.append(
-            ProviderCandidate(
-                provider_id="gemini_free",
-                label="Gemini Free Tier",
-                model="gemini/gemini-2.0-flash",
-                api_key=settings.GEMINI_API_KEY,
-                rpm_limit=15,
-            )
-        )
+    # Platform Free-Tier Waterfall (Groq LPU Free -> OpenRouter :free -> Cloudflare Workers AI)
     if settings.GROQ_API_KEY:
         candidates.append(
             ProviderCandidate(
                 provider_id="groq_free",
-                label="Groq Free Tier",
-                model="groq/llama-3.3-70b-versatile",
+                label="Groq Free (GPT-OSS 120B)",
+                model="groq/openai/gpt-oss-120b",
+                api_key=settings.GROQ_API_KEY,
+                rpm_limit=28,
+            )
+        )
+        candidates.append(
+            ProviderCandidate(
+                provider_id="groq_qwen_free",
+                label="Groq Free (Qwen 3.8 27B)",
+                model="groq/qwen/qwen3.8-27b",
                 api_key=settings.GROQ_API_KEY,
                 rpm_limit=28,
             )
@@ -156,8 +155,8 @@ def build_candidates(byok_keys: Optional[Dict[str, str]] = None) -> List[Provide
         candidates.append(
             ProviderCandidate(
                 provider_id="openrouter_free",
-                label="OpenRouter :free",
-                model="openrouter/meta-llama/llama-3.3-70b-instruct:free",
+                label="OpenRouter Auto (:free)",
+                model="openrouter/openrouter/free",
                 api_key=settings.OPENROUTER_API_KEY,
                 rpm_limit=18,
             )
@@ -232,9 +231,9 @@ async def _call_single_provider(
 def _is_retryable_provider_error(exc: Exception) -> bool:
     msg = str(exc).lower()
     status_code = getattr(exc, "status_code", None)
-    if status_code in (429, 500, 502, 503, 504):
+    if status_code in (404, 429, 500, 502, 503, 504):
         return True
-    needles = ("429", "rate limit", "rate_limit", "quota", "too many requests", "timeout", "503", "502")
+    needles = ("429", "rate limit", "rate_limit", "quota", "too many requests", "timeout", "503", "502", "model_not_found")
     return any(n in msg for n in needles)
 
 

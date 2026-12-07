@@ -133,8 +133,8 @@ async def test_email_verifier_blocks_syntax_and_disposable():
 async def test_llm_circuit_breaker_falls_back_on_429(monkeypatch):
     from app.core.config import get_settings
 
-    monkeypatch.setenv("GEMINI_API_KEY", "fake_gemini_key")
     monkeypatch.setenv("GROQ_API_KEY", "fake_groq_key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "fake_openrouter_key")
     get_settings.cache_clear()
 
     class Fake429(Exception):
@@ -152,18 +152,18 @@ async def test_llm_circuit_breaker_falls_back_on_429(monkeypatch):
 
     async def fake_acompletion(**kwargs):
         calls.append(kwargs["model"])
-        if kwargs["model"].startswith("gemini/"):
-            raise Fake429("429 Too Many Requests from Gemini")
-        return FakeResp("Fallback Groq succeeded")
+        if kwargs["model"].startswith("groq/"):
+            raise Fake429("429 Too Many Requests from Groq")
+        return FakeResp("Fallback OpenRouter succeeded")
 
     with patch("app.services.llm_router.litellm.acompletion", side_effect=fake_acompletion):
         res = await complete_text(
             messages=[{"role": "user", "content": "Hello"}],
             respect_token_bucket=False,
         )
-    assert res["provider_id"] == "groq_free"
-    assert res["content"] == "Fallback Groq succeeded"
-    assert len(calls) == 2
+    assert res["provider_id"] == "openrouter_free"
+    assert res["content"] == "Fallback OpenRouter succeeded"
+    assert len(calls) == 3
     get_settings.cache_clear()
 
 
