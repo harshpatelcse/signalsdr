@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { API_BASE, apiRequest } from "@/lib/api";
+import { apiRequest, getPublicWebhookUrl } from "@/lib/api";
 
 const BYOK_FIELDS = [
   { key: "gemini_api_key", label: "Google Gemini API Key (AI Studio)" },
@@ -119,7 +119,7 @@ export default function SettingsPage() {
     }
   }
 
-  const fullWebhookUrl = overview?.webhook_path ? `${API_BASE}${overview.webhook_path}` : "";
+  const fullWebhookUrl = overview?.webhook_path ? getPublicWebhookUrl(overview.webhook_path) : "";
 
   return (
     <div className="space-y-8">

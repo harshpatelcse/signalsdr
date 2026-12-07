@@ -1,5 +1,27 @@
-export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
+export const DIRECT_API_BASE = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
+export const API_BASE = DIRECT_API_BASE;
 const TOKEN_STORAGE_KEY = "signalsdr_access_token";
+
+export function isLocalBrowser(): boolean {
+  if (typeof window === "undefined") return false;
+  const host = window.location.hostname;
+  return host === "localhost" || host === "127.0.0.1";
+}
+
+export function getApiBase(): string {
+  if (typeof window === "undefined") return DIRECT_API_BASE;
+  // On deployed domains (e.g. signalsdr.vercel.app), route same-origin through Next.js rewrites
+  // so mobile carriers that throttle or block *.onrender.com connect reliably via Vercel edge.
+  return isLocalBrowser() ? DIRECT_API_BASE : "";
+}
+
+export function getPublicWebhookUrl(path: string): string {
+  if (!path) return "";
+  if (typeof window !== "undefined" && !isLocalBrowser()) {
+    return `${window.location.origin}${path}`;
+  }
+  return `${DIRECT_API_BASE}${path}`;
+}
 
 export function getAuthToken(): string | null {
   if (typeof window === "undefined") return null;
@@ -37,10 +59,23 @@ export async function apiRequest<T = any>(
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
+  const base = getApiBase();
+  let res: Response;
+  try {
+    res = await fetch(`${base}${path}`, {
+      ...options,
+      headers,
+    });
+  } catch (primaryErr) {
+    if (base === "" && DIRECT_API_BASE) {
+      res = await fetch(`${DIRECT_API_BASE}${path}`, {
+        ...options,
+        headers,
+      });
+    } else {
+      throw primaryErr;
+    }
+  }
 
   if (res.status === 204) {
     return undefined as T;
@@ -58,9 +93,6 @@ export async function apiRequest<T = any>(
     const msg =
       (data && (data.detail || data.message)) ||
       `Request failed with HTTP ${res.status}`;
-    if (res.status === 401 && typeof window !== "undefined") {
-      // Keep error clear; UI routes to /login cleanly
-    }
     throw new ApiError(typeof msg === "string" ? msg : JSON.stringify(msg), res.status);
   }
 

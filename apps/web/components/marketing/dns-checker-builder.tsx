@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CopySnippet } from "@/components/marketing/copy-snippet";
-import { API_BASE } from "@/lib/api";
+import { apiRequest } from "@/lib/api";
 
 const RELAY_PRESETS: Record<
   string,
@@ -81,11 +81,9 @@ export function DnsCheckerBuilder() {
     setLiveChecking(true);
     setLiveError("");
     try {
-      const resp = await fetch(
-        `${API_BASE}/api/v1/inboxes/public/dns-check?domain=${encodeURIComponent(cleanDomain)}&selector=${encodeURIComponent(cleanSelector)}`
+      const data = await apiRequest(
+        `/api/v1/inboxes/public/dns-check?domain=${encodeURIComponent(cleanDomain)}&selector=${encodeURIComponent(cleanSelector)}`
       );
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.detail || "DNS lookup failed");
       setLiveReport(data);
     } catch (err: any) {
       setLiveError(err.message || "Could not run live DNS lookup.");

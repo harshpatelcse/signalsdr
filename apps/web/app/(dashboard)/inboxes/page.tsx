@@ -18,7 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { API_BASE, apiRequest } from "@/lib/api";
+import { apiRequest, getPublicWebhookUrl } from "@/lib/api";
 
 const PROVIDER_PRESETS: Record<
   string,
@@ -128,7 +128,7 @@ export default function InboxesPage() {
 
     apiRequest<{ webhook_path?: string }>("/api/v1/settings/overview")
       .then((res) => {
-        if (res?.webhook_path) setWebhookUrl(`${API_BASE}${res.webhook_path}`);
+        if (res?.webhook_path) setWebhookUrl(getPublicWebhookUrl(res.webhook_path));
       })
       .catch(() => {});
 
