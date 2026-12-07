@@ -41,7 +41,7 @@ class ConnectInboxRequest(BaseModel):
     sender_name: Optional[str] = Field(default=None, max_length=120)
     smtp_host: str = Field(min_length=2, max_length=255)
     smtp_port: int = Field(default=587, ge=1, le=65535)
-    imap_host: str = Field(min_length=2, max_length=255)
+    imap_host: str = Field(default="smtp-only", max_length=255)
     imap_port: int = Field(default=993, ge=1, le=65535)
     username: Optional[str] = Field(default=None, max_length=255)
     password: str = Field(min_length=1, max_length=512)
@@ -132,12 +132,13 @@ async def connect_inbox(
     email_l = payload.email.strip().lower()
     domain = email_l.split("@", 1)[1]
     login_user = (payload.username or email_l).strip()
+    imap_host_clean = (payload.imap_host or "").strip() or "smtp-only"
 
     if payload.verify_connection:
         ok, msg = await verify_smtp_imap_login(
             smtp_host=payload.smtp_host.strip(),
             smtp_port=payload.smtp_port,
-            imap_host=payload.imap_host.strip(),
+            imap_host=imap_host_clean,
             imap_port=payload.imap_port,
             username=login_user,
             password=payload.password,
@@ -174,7 +175,7 @@ async def connect_inbox(
             domain,
             payload.smtp_host.strip(),
             payload.smtp_port,
-            payload.imap_host.strip(),
+            imap_host_clean,
             payload.imap_port,
             encrypted_creds,
             payload.daily_limit,

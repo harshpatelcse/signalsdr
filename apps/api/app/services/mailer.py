@@ -127,7 +127,11 @@ async def verify_smtp_imap_login(
     except Exception as exc:
         return False, f"SMTP login failed ({smtp_host}:{smtp_port}): {exc}"
 
-    # 2. Verify IMAP credentials
+    # 2. Verify IMAP credentials (skip for send-only relays like Brevo / Resend)
+    imap_clean = (imap_host or "").strip().lower()
+    if not imap_clean or imap_clean in ("none", "smtp-only"):
+        return True, "SMTP verified successfully (send-only relay mode)"
+
     try:
         imap = aioimaplib.IMAP4_SSL(host=imap_host, port=imap_port, timeout=12.0)
         await imap.wait_hello_from_server()

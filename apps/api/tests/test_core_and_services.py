@@ -349,6 +349,40 @@ async def test_google_oauth_state_and_gmail_api_send_mock():
 
 
 @pytest.mark.asyncio
+async def test_verify_smtp_only_relay_skips_imap():
+    from app.services.mailer import verify_smtp_imap_login
+
+    class DummySMTP:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def connect(self):
+            pass
+
+        async def starttls(self):
+            pass
+
+        async def login(self, user, pw):
+            assert user == "8a12b3@smtp-brevo.com"
+            assert pw == "xsmtpsib-key"
+
+        async def quit(self):
+            pass
+
+    with patch("app.services.mailer.aiosmtplib.SMTP", DummySMTP):
+        ok, msg = await verify_smtp_imap_login(
+            smtp_host="smtp-relay.brevo.com",
+            smtp_port=587,
+            imap_host="smtp-only",
+            imap_port=993,
+            username="8a12b3@smtp-brevo.com",
+            password="xsmtpsib-key",
+        )
+    assert ok is True
+    assert "send-only relay" in msg
+
+
+@pytest.mark.asyncio
 async def test_generate_personalized_sequence_handles_string_enrichment(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-key")
     from app.core.config import get_settings

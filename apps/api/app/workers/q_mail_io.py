@@ -337,6 +337,9 @@ async def sync_single_inbox(inbox_row: Dict[str, Any]) -> Dict[str, Any]:
                     vault.encrypt_dict(updated_creds),
                 )
     else:
+        imap_host_clean = str(inbox_row.get("imap_host") or "").strip().lower()
+        if not imap_host_clean or imap_host_clean in ("none", "smtp-only"):
+            return {"inbox_id": inbox_id, "fetched": 0, "matched": 0, "last_uid": 0, "note": "Send-only SMTP relay"}
         highest_uid, messages = await fetch_new_imap_messages(
             imap_host=inbox_row["imap_host"],
             imap_port=int(inbox_row["imap_port"]),
@@ -386,6 +389,7 @@ async def poll_active_inboxes(ctx: Dict[str, Any]) -> Dict[str, Any]:
             SELECT DISTINCT ea.*
             FROM email_accounts ea
             WHERE ea.health_status IN ('ACTIVE', 'PAUSED')
+              AND COALESCE(lower(ea.imap_host), '') NOT IN ('', 'none', 'smtp-only')
               AND (
                 EXISTS (
                   SELECT 1 FROM campaigns c

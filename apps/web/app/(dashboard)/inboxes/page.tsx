@@ -20,16 +20,65 @@ import { apiRequest } from "@/lib/api";
 
 const PROVIDER_PRESETS: Record<
   string,
-  { label: string; smtp_host: string; smtp_port: number; imap_host: string; imap_port: number }
+  {
+    label: string;
+    smtp_host: string;
+    smtp_port: number;
+    imap_host: string;
+    imap_port: number;
+    default_username?: string;
+    send_only?: boolean;
+  }
 > = {
-  google: { label: "Gmail (Google / App Pass)", smtp_host: "smtp.gmail.com", smtp_port: 587, imap_host: "imap.gmail.com", imap_port: 993 },
-  zoho: { label: "Zoho Mail", smtp_host: "smtp.zoho.com", smtp_port: 587, imap_host: "imap.zoho.com", imap_port: 993 },
-  outlook: { label: "Outlook / M365", smtp_host: "smtp.office365.com", smtp_port: 587, imap_host: "outlook.office365.com", imap_port: 993 },
-  custom: { label: "Custom Domain SMTP", smtp_host: "mail.yourdomain.com", smtp_port: 587, imap_host: "mail.yourdomain.com", imap_port: 993 },
+  brevo: {
+    label: "Brevo (300/day Free)",
+    smtp_host: "smtp-relay.brevo.com",
+    smtp_port: 587,
+    imap_host: "smtp-only",
+    imap_port: 993,
+    send_only: true,
+  },
+  resend: {
+    label: "Resend (100/day Free)",
+    smtp_host: "smtp.resend.com",
+    smtp_port: 465,
+    imap_host: "smtp-only",
+    imap_port: 993,
+    default_username: "resend",
+    send_only: true,
+  },
+  google: {
+    label: "Gmail (Google / App Pass)",
+    smtp_host: "smtp.gmail.com",
+    smtp_port: 587,
+    imap_host: "imap.gmail.com",
+    imap_port: 993,
+  },
+  zoho_in: {
+    label: "Zoho India (.in)",
+    smtp_host: "smtp.zoho.in",
+    smtp_port: 587,
+    imap_host: "imap.zoho.in",
+    imap_port: 993,
+  },
+  zoho: {
+    label: "Zoho Global (.com)",
+    smtp_host: "smtp.zoho.com",
+    smtp_port: 587,
+    imap_host: "imap.zoho.com",
+    imap_port: 993,
+  },
+  custom: {
+    label: "Custom SMTP",
+    smtp_host: "mail.yourdomain.com",
+    smtp_port: 587,
+    imap_host: "mail.yourdomain.com",
+    imap_port: 993,
+  },
 };
 
 export default function InboxesPage() {
-  const [selectedProvider, setSelectedProvider] = useState<string>("google");
+  const [selectedProvider, setSelectedProvider] = useState<string>("brevo");
   const [googleOAuthReady, setGoogleOAuthReady] = useState(false);
   const [startingGoogleOAuth, setStartingGoogleOAuth] = useState(false);
   const [inboxes, setInboxes] = useState<any[]>([]);
@@ -42,11 +91,13 @@ export default function InboxesPage() {
 
   // Form fields
   const [email, setEmail] = useState("");
+  const [username, setUsername] = useState("");
   const [senderName, setSenderName] = useState("");
-  const [smtpHost, setSmtpHost] = useState("smtp.gmail.com");
+  const [smtpHost, setSmtpHost] = useState("smtp-relay.brevo.com");
   const [smtpPort, setSmtpPort] = useState(587);
-  const [imapHost, setImapHost] = useState("imap.gmail.com");
+  const [imapHost, setImapHost] = useState("smtp-only");
   const [imapPort, setImapPort] = useState(993);
+  const [sendOnly, setSendOnly] = useState(true);
   const [password, setPassword] = useState("");
   const [dailyLimit, setDailyLimit] = useState(30);
   const [minGapSeconds, setMinGapSeconds] = useState(300);
@@ -98,6 +149,8 @@ export default function InboxesPage() {
     setSmtpPort(p.smtp_port);
     setImapHost(p.imap_host);
     setImapPort(p.imap_port);
+    setSendOnly(Boolean(p.send_only));
+    setUsername(p.default_username || "");
   }
 
   async function handleConnect(e: React.FormEvent) {
@@ -110,10 +163,11 @@ export default function InboxesPage() {
         method: "POST",
         body: JSON.stringify({
           email,
+          username: username.trim() || undefined,
           sender_name: senderName || undefined,
           smtp_host: smtpHost,
           smtp_port: Number(smtpPort),
-          imap_host: imapHost,
+          imap_host: sendOnly ? "smtp-only" : imapHost,
           imap_port: Number(imapPort),
           password,
           daily_limit: Number(dailyLimit),
@@ -124,6 +178,7 @@ export default function InboxesPage() {
       });
       setFeedback(`Connected ${email} with AES-256-GCM credential vault & automated DNS check.`);
       setEmail("");
+      setUsername("");
       setPassword("");
       await refreshInboxes();
     } catch (err: any) {
@@ -259,6 +314,48 @@ export default function InboxesPage() {
         </CardHeader>
 
         <CardContent className="space-y-4">
+          {selectedProvider === "brevo" && (
+            <div className="rounded-2xl border-2 border-[#14121B] bg-[#FFF7D6] p-4 text-xs text-[#14121B] shadow-[3px_3px_0px_#14121B] space-y-1.5">
+              <p className="font-display font-extrabold text-sm">
+                Brevo Free SMTP Relay (300 Free Emails/Day · No Gmail 2FA Needed)
+              </p>
+              <p className="text-[#4D4A5E] font-medium">
+                1. Sign up free at{" "}
+                <a
+                  href="https://app.brevo.com/settings/keys/smtp"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-bold text-[#4B2BFF] underline"
+                >
+                  Brevo SMTP &amp; API Settings &rarr;
+                </a>{" "}
+                using <span className="font-mono font-bold text-[#14121B]">harshemailconfirm@gmail.com</span> or your own email.
+                <br />
+                2. Copy your <strong>SMTP Login</strong> (looks like <span className="font-mono">8a12b3...@smtp-brevo.com</span>) and generate an <strong>SMTP Key</strong> (<span className="font-mono">xsmtpsib-...</span>), then paste both below.
+              </p>
+            </div>
+          )}
+
+          {selectedProvider === "resend" && (
+            <div className="rounded-2xl border-2 border-[#14121B] bg-[#E2FCEF] p-4 text-xs text-[#14121B] shadow-[3px_3px_0px_#14121B] space-y-1.5">
+              <p className="font-display font-extrabold text-sm">
+                Resend Free SMTP Relay (100 Emails/Day Free Forever · Best for Custom Domains)
+              </p>
+              <p className="text-[#055C42] font-medium">
+                Verify your domain (e.g. <span className="font-mono font-bold">skillbun.tech</span>) at{" "}
+                <a
+                  href="https://resend.com/api-keys"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-bold text-[#14121B] underline"
+                >
+                  Resend API Keys &rarr;
+                </a>
+                , keep SMTP Username as <span className="font-mono font-bold">resend</span>, and paste your <span className="font-mono font-bold">re_...</span> API key as the password.
+              </p>
+            </div>
+          )}
+
           {selectedProvider === "google" && (
             <div className="rounded-2xl border-2 border-[#14121B] bg-[#EDE9FF] p-4 text-xs text-[#14121B] shadow-[3px_3px_0px_#14121B] space-y-3">
               {googleOAuthReady ? (
@@ -317,24 +414,70 @@ export default function InboxesPage() {
           <form onSubmit={handleConnect} className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
               <div className="md:col-span-4 space-y-1.5">
-                <label className="text-xs font-bold text-[#14121B]">Email Address</label>
+                <label className="text-xs font-bold text-[#14121B]">Sender Email (From)</label>
                 <Input
                   type="email"
                   required
-                  placeholder={selectedProvider === "google" ? "you@gmail.com" : "alex@trycompany.com"}
+                  placeholder={
+                    selectedProvider === "brevo"
+                      ? "harshemailconfirm@gmail.com"
+                      : selectedProvider === "resend" || selectedProvider === "zoho_in"
+                      ? "hello@skillbun.tech"
+                      : selectedProvider === "google"
+                      ? "you@gmail.com"
+                      : "alex@trycompany.com"
+                  }
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                 />
               </div>
 
+              {(selectedProvider === "brevo" || selectedProvider === "resend" || selectedProvider === "custom") && (
+                <div className="md:col-span-4 space-y-1.5">
+                  <label className="text-xs font-bold text-[#14121B]">
+                    {selectedProvider === "brevo"
+                      ? "Brevo SMTP Login"
+                      : selectedProvider === "resend"
+                      ? "SMTP Username (resend)"
+                      : "SMTP Username (if different)"}
+                  </label>
+                  <Input
+                    required={selectedProvider === "brevo" || selectedProvider === "resend"}
+                    placeholder={
+                      selectedProvider === "brevo"
+                        ? "8a12b3...@smtp-brevo.com"
+                        : selectedProvider === "resend"
+                        ? "resend"
+                        : "Leave blank to use email"
+                    }
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                  />
+                </div>
+              )}
+
               <div className="md:col-span-4 space-y-1.5">
                 <label className="text-xs font-bold text-[#14121B]">
-                  {selectedProvider === "google" ? "16-Char Gmail App Password" : "SMTP / App Password"}
+                  {selectedProvider === "brevo"
+                    ? "Brevo SMTP Key (xsmtpsib-...)"
+                    : selectedProvider === "resend"
+                    ? "Resend API Key (re_...)"
+                    : selectedProvider === "google"
+                    ? "16-Char Gmail App Password"
+                    : "SMTP / App Password"}
                 </label>
                 <Input
                   type="password"
                   required
-                  placeholder={selectedProvider === "google" ? "abcd efgh ijkl mnop" : "App-specific password"}
+                  placeholder={
+                    selectedProvider === "brevo"
+                      ? "xsmtpsib-..."
+                      : selectedProvider === "resend"
+                      ? "re_..."
+                      : selectedProvider === "google"
+                      ? "abcd efgh ijkl mnop"
+                      : "App-specific password"
+                  }
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                 />
@@ -364,22 +507,34 @@ export default function InboxesPage() {
                   <Input type="number" required value={smtpPort} onChange={(e) => setSmtpPort(Number(e.target.value))} />
                 </div>
                 <div className="md:col-span-4 space-y-1">
-                  <label className="text-xs font-bold text-[#4D4A5E]">IMAP Host</label>
-                  <Input required value={imapHost} onChange={(e) => setImapHost(e.target.value)} />
+                  <label className="text-xs font-bold text-[#4D4A5E]">IMAP Host (or smtp-only)</label>
+                  <Input
+                    disabled={sendOnly}
+                    value={sendOnly ? "smtp-only" : imapHost}
+                    onChange={(e) => setImapHost(e.target.value)}
+                  />
                 </div>
                 <div className="md:col-span-2 space-y-1">
                   <label className="text-xs font-bold text-[#4D4A5E]">IMAP Port</label>
-                  <Input type="number" required value={imapPort} onChange={(e) => setImapPort(Number(e.target.value))} />
+                  <Input type="number" disabled={sendOnly} value={imapPort} onChange={(e) => setImapPort(Number(e.target.value))} />
                 </div>
                 <div className="md:col-span-4 space-y-1">
+                  <label className="text-xs font-bold text-[#4D4A5E]">SMTP Username Override</label>
+                  <Input
+                    placeholder="Defaults to Sender Email"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                  />
+                </div>
+                <div className="md:col-span-3 space-y-1">
                   <label className="text-xs font-bold text-[#4D4A5E]">Daily Send Limit</label>
                   <Input type="number" min={1} max={200} value={dailyLimit} onChange={(e) => setDailyLimit(Number(e.target.value))} />
                 </div>
-                <div className="md:col-span-4 space-y-1">
-                  <label className="text-xs font-bold text-[#4D4A5E]">Gap Between Emails (sec)</label>
+                <div className="md:col-span-3 space-y-1">
+                  <label className="text-xs font-bold text-[#4D4A5E]">Gap (sec)</label>
                   <Input type="number" min={30} max={3600} value={minGapSeconds} onChange={(e) => setMinGapSeconds(Number(e.target.value))} />
                 </div>
-                <div className="md:col-span-4 space-y-1">
+                <div className="md:col-span-2 space-y-1">
                   <label className="text-xs font-bold text-[#4D4A5E]">DKIM Selector</label>
                   <Input value={dkimSelector} onChange={(e) => setDkimSelector(e.target.value)} />
                 </div>
@@ -387,14 +542,28 @@ export default function InboxesPage() {
             </details>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <label className="flex items-center gap-2 text-xs font-bold text-[#4D4A5E] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={verifyConn}
-                  onChange={(e) => setVerifyConn(e.target.checked)}
-                />
-                Verify SMTP &amp; IMAP login before saving
-              </label>
+              <div className="flex flex-wrap items-center gap-4">
+                <label className="flex items-center gap-2 text-xs font-bold text-[#4D4A5E] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={verifyConn}
+                    onChange={(e) => setVerifyConn(e.target.checked)}
+                  />
+                  {sendOnly ? "Verify SMTP login before saving" : "Verify SMTP & IMAP login before saving"}
+                </label>
+                <label className="flex items-center gap-2 text-xs font-bold text-[#4D4A5E] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={sendOnly}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setSendOnly(next);
+                      setImapHost(next ? "smtp-only" : PROVIDER_PRESETS[selectedProvider]?.imap_host || "imap.gmail.com");
+                    }}
+                  />
+                  Send-Only Relay (skip IMAP)
+                </label>
+              </div>
               <Button type="submit" disabled={connecting}>
                 {connecting ? <Loader2 className="h-4 w-4 animate-spin" /> : "Connect Email"}
               </Button>
@@ -522,9 +691,13 @@ export default function InboxesPage() {
                     <Button size="sm" variant="outline" onClick={() => handleCheckDns(box.id)}>
                       <RefreshCw className="h-3.5 w-3.5" /> Re-Check DNS
                     </Button>
-                    <Button size="sm" variant="outline" onClick={() => handleSyncReplies(box.id)}>
-                      Sync IMAP Now
-                    </Button>
+                    {box.imap_host && box.imap_host !== "smtp-only" && box.imap_host !== "none" ? (
+                      <Button size="sm" variant="outline" onClick={() => handleSyncReplies(box.id)}>
+                        Sync IMAP Now
+                      </Button>
+                    ) : (
+                      <Badge variant="slate">Send-Only Relay</Badge>
+                    )}
                   </div>
                   <div className="flex items-center gap-2">
                     <Button size="sm" variant="ghost" onClick={() => handleTogglePause(box)}>
