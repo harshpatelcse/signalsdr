@@ -3,6 +3,7 @@ import { Bricolage_Grotesque, DM_Sans, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { BRAND } from "@/lib/brand";
 import { AnalyticsBoot } from "@/components/analytics-boot";
+import { BackendWarmer } from "@/components/backend-warmer";
 import { MotionProvider } from "@/components/motion-provider";
 
 const bricolage = Bricolage_Grotesque({
@@ -58,6 +59,7 @@ export default function RootLayout({
           className="poster-grain pointer-events-none fixed inset-0 z-[60]"
         />
         <AnalyticsBoot />
+        <BackendWarmer />
         <MotionProvider>{children}</MotionProvider>
       </body>
     </html>

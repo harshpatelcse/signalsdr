@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import httpx
+import pytest
+
 from app.main import app
 from app.workers import q_enrichment, q_llm_batch, q_mail_io, q_realtime
 
@@ -7,6 +10,7 @@ from app.workers import q_enrichment, q_llm_batch, q_mail_io, q_realtime
 def test_api_contract_routes_registered():
     paths = set(app.openapi()["paths"].keys())
     required_paths = [
+        "/ping",
         "/health",
         "/api/v1/auth/register",
         "/api/v1/auth/login",
@@ -50,3 +54,12 @@ def test_all_four_isolated_worker_queues_configured():
     assert q_llm_batch.WorkerSettings.queue_name == "q_llm_batch"
     assert q_mail_io.WorkerSettings.queue_name == "q_mail_io"
     assert len(q_mail_io.WorkerSettings.cron_jobs) == 2
+
+
+@pytest.mark.asyncio
+async def test_ping_keepalive_endpoint():
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.get("/ping")
+    assert resp.status_code == 200
+    assert resp.json() == {"status": "ok", "pong": True}

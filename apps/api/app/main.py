@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -14,6 +16,18 @@ from app.core.rate_limit import rate_limit_middleware
 from app.core.redis_client import close_redis, get_redis, init_redis
 from app.routers import auth, campaigns, context, inboxes, leads, replies, settings as settings_router, webhooks
 from app.workers.embedded import start_embedded_workers, stop_embedded_workers
+
+
+async def _render_keepalive_loop(public_url: str, interval_seconds: int = 480) -> None:
+    """Secondary Render self-ping loop toward public ingress when RENDER_EXTERNAL_URL is set."""
+    ping_target = f"{public_url.rstrip('/')}/ping"
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        while True:
+            await asyncio.sleep(interval_seconds)
+            try:
+                await client.get(ping_target)
+            except Exception:
+                pass
 
 
 @asynccontextmanager
@@ -35,8 +49,19 @@ async def lifespan(app: FastAPI):
     if cfg.ENABLE_EMBEDDED_WORKERS and redis_ok:
         workers, worker_tasks = await start_embedded_workers()
 
+    keepalive_task = None
+    render_url = (os.getenv("RENDER_EXTERNAL_URL") or "").strip()
+    if render_url.startswith("http"):
+        keepalive_task = asyncio.create_task(_render_keepalive_loop(render_url), name="render_keepalive")
+
     yield
 
+    if keepalive_task is not None:
+        keepalive_task.cancel()
+        try:
+            await keepalive_task
+        except asyncio.CancelledError:
+            pass
     if worker_tasks:
         await stop_embedded_workers(workers, worker_tasks)
     await close_redis()
@@ -78,6 +103,10 @@ def create_app() -> FastAPI:
             status_code=500,
             content={"detail": f"Internal error ({type(exc).__name__}): {str(exc)[:200]}"},
         )
+
+    @app.get("/ping", tags=["Health"])
+    async def ping():
+        return {"status": "ok", "pong": True}
 
     @app.get("/health", tags=["Health"])
     async def health():
