@@ -176,40 +176,74 @@ export default function DashboardOverviewPage() {
   const emailsSent = campaigns.reduce((acc, c) => acc + (c.summary_stats?.emails_sent || 0), 0);
   const totalReplies = replies.filter((r) => r.classification === "REPLY").length;
 
+  const KPI_ITEMS = [
+    {
+      label: "Campaigns",
+      value: campaigns.length,
+      icon: Send,
+      iconBg: "bg-[#FF4D24] text-[#14121B]",
+      shadow: "shadow-[4px_4px_0px_#14121B]",
+    },
+    {
+      label: "Leads",
+      value: totalLeads,
+      icon: Users,
+      iconBg: "bg-[#4B2BFF] text-white",
+      shadow: "shadow-[4px_4px_0px_#14121B]",
+    },
+    {
+      label: "Emails Sent",
+      value: emailsSent,
+      icon: MailCheck,
+      iconBg: "bg-[#FFD22B] text-[#14121B]",
+      shadow: "shadow-[4px_4px_0px_#14121B]",
+    },
+    {
+      label: "Replies",
+      value: totalReplies,
+      icon: MessageSquareReply,
+      iconBg: "bg-[#14EB9B] text-[#14121B]",
+      shadow: "shadow-[4px_4px_0px_#14121B]",
+    },
+  ];
+
   return (
     <div className="space-y-8">
-      {/* Simple Header */}
+      {/* Poster Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+          <h1 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight text-[#14121B]">
             1-Click AI Outreach
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm font-medium text-[#4D4A5E]">
             Drop your website, description, or file — one click finds leads, writes custom AI emails, and schedules follow-ups.
           </p>
         </div>
         <Button variant="outline" asChild>
           <Link href="/inboxes">
-            <Inbox className="h-4 w-4" />
+            <Inbox className="h-4 w-4 text-[#4B2BFF]" />
             {inboxes.length > 0 ? `${inboxes.length} Email Connected` : "Connect Email (Gmail / SMTP)"}
           </Link>
         </Button>
       </div>
 
-      {/* Main 1-Button Autopilot Card */}
-      <Card className="border-blue-200 bg-gradient-to-br from-white to-blue-50/40 shadow-sm">
-        <CardHeader>
+      {/* Main 1-Button Autopilot Poster Card */}
+      <Card className="overflow-hidden bg-[#FFFDF7] shadow-[7px_7px_0px_#4B2BFF]">
+        <div className="h-2 w-full bg-gradient-to-r from-[#FF4D24] via-[#FFD22B] to-[#4B2BFF]" />
+        <CardHeader className="bg-[#FFF7D6]/45 border-b-2 border-[#14121B]/10 pb-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <CardTitle className="flex items-center gap-2 text-lg">
-                <Zap className="h-5 w-5 text-blue-600" />
+              <CardTitle className="flex items-center gap-2 text-lg sm:text-xl font-extrabold">
+                <span className="inline-flex rounded-lg border-2 border-[#14121B] bg-[#FFD22B] p-1.5 text-[#14121B]">
+                  <Zap className="h-4 w-4" strokeWidth={2.2} />
+                </span>
                 Start Campaign in One Click
               </CardTitle>
-              <CardDescription>
+              <CardDescription className="mt-1">
                 Choose how you want to explain your business, then click Auto-Build &amp; Run Everything.
               </CardDescription>
             </div>
-            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1">
+            <div className="inline-flex rounded-xl border-2 border-[#14121B] bg-white p-1 shadow-[2px_2px_0px_#14121B]">
               {[
                 { id: "url" as const, label: "Website URL", icon: Globe },
                 { id: "text" as const, label: "Describe", icon: FileText },
@@ -222,8 +256,8 @@ export default function DashboardOverviewPage() {
                     key={tab.id}
                     type="button"
                     onClick={() => setInputMode(tab.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                      active ? "bg-blue-600 text-white" : "text-slate-600 hover:bg-slate-100"
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                      active ? "bg-[#14121B] text-[#FFD22B]" : "text-[#4D4A5E] hover:bg-[#FAF7F0] hover:text-[#14121B]"
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5" />
@@ -235,7 +269,7 @@ export default function DashboardOverviewPage() {
           </div>
         </CardHeader>
 
-        <CardContent className="space-y-4">
+        <CardContent className="pt-5 space-y-4">
           <form onSubmit={handleRunAutopilot} className="space-y-4">
             {inputMode === "url" && (
               <Input
@@ -257,9 +291,9 @@ export default function DashboardOverviewPage() {
             )}
 
             {inputMode === "file" && (
-              <label className="flex h-14 cursor-pointer items-center justify-between rounded-xl border border-dashed border-slate-300 bg-white px-4 text-sm text-slate-600 hover:border-blue-500">
+              <label className="flex h-14 cursor-pointer items-center justify-between rounded-xl border-2 border-dashed border-[#14121B]/50 bg-white px-4 text-sm font-medium text-[#4D4A5E] hover:border-[#4B2BFF] hover:bg-[#EDE9FF]/40 transition-colors">
                 <span className="flex items-center gap-2 truncate">
-                  <Upload className="h-4 w-4 text-blue-600 shrink-0" />
+                  <Upload className="h-4 w-4 text-[#4B2BFF] shrink-0" />
                   {files.length > 0
                     ? files.map((f) => f.name).join(", ")
                     : "Choose PDF, DOCX, TXT, or Markdown pitch deck..."}
@@ -274,8 +308,8 @@ export default function DashboardOverviewPage() {
               </label>
             )}
 
-            <details className="text-xs text-slate-600">
-              <summary className="cursor-pointer font-medium text-slate-600 hover:text-slate-900">
+            <details className="text-xs text-[#4D4A5E]">
+              <summary className="cursor-pointer font-bold text-[#4D4A5E] hover:text-[#14121B]">
                 Optional: target specific company domains instead of auto-finding leads
               </summary>
               <div className="mt-2">
@@ -312,7 +346,7 @@ export default function DashboardOverviewPage() {
                       : "/onboarding"
                   )
                 }
-                className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 text-xs font-bold text-[#4B2BFF] hover:text-[#D8310E] hover:underline cursor-pointer"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 Or let AI ask me questions step-by-step &rarr;
@@ -321,27 +355,27 @@ export default function DashboardOverviewPage() {
           </form>
 
           {(runningAutopilot || autopilotResult) && (
-            <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
+            <div className="rounded-2xl border-2 border-[#14121B] bg-[#FAF7F0] p-4 space-y-2.5">
               <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
                 {autoSteps.map((s) => (
                   <div
                     key={s.id}
-                    className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs ${
+                    className={`flex items-center gap-2 rounded-xl border-2 px-2.5 py-2 text-xs font-bold ${
                       s.status === "done"
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                        ? "border-[#14121B] bg-[#E2FCEF] text-[#055C42]"
                         : s.status === "running"
-                        ? "border-blue-200 bg-blue-50 text-blue-800"
-                        : "border-slate-100 bg-slate-50 text-slate-400"
+                        ? "border-[#14121B] bg-[#FFD22B] text-[#14121B]"
+                        : "border-[#14121B]/15 bg-white text-[#635F75]"
                     }`}
                   >
                     {s.status === "done" ? (
-                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#055C42]" />
                     ) : s.status === "running" ? (
-                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#14121B]" />
                     ) : (
-                      <div className="h-2 w-2 rounded-full bg-slate-300 shrink-0" />
+                      <div className="h-2 w-2 rounded-full bg-[#635F75]/40 shrink-0" />
                     )}
-                    <span className="truncate font-medium">{s.label}</span>
+                    <span className="truncate">{s.label}</span>
                   </div>
                 ))}
               </div>
@@ -349,18 +383,18 @@ export default function DashboardOverviewPage() {
           )}
 
           {autopilotError && (
-            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
+            <div className="rounded-xl border-2 border-[#BE123C] bg-[#FFF0F3] px-4 py-3 text-xs font-bold text-[#9F1239]">
               {autopilotError}
             </div>
           )}
 
           {autopilotResult && (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
-              <div className="text-sm text-emerald-900">
-                <p className="font-semibold">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border-2 border-[#14121B] bg-[#14EB9B] p-4 shadow-[4px_4px_0px_#14121B]">
+              <div className="text-sm text-[#14121B]">
+                <p className="font-extrabold">
                   Ready! {autopilotResult.leadsInserted} verified leads found &amp; {autopilotResult.draftsCount} personalized AI emails written.
                 </p>
-                <p className="text-xs text-emerald-700 mt-0.5">
+                <p className="text-xs font-medium text-[#14121B]/80 mt-0.5">
                   {autopilotResult.launched
                     ? `Campaign launched cleanly across connected inboxes (${autopilotResult.sentNow} sent immediately).`
                     : "Connect your Gmail or Subdomain inbox to start sending this sequence automatically."}
@@ -372,7 +406,7 @@ export default function DashboardOverviewPage() {
                     <Link href="/inboxes">Connect Email Now</Link>
                   </Button>
                 )}
-                <Button size="sm" asChild className="bg-emerald-600 hover:bg-emerald-700">
+                <Button size="sm" variant="ink" asChild>
                   <Link href={`/campaigns/${autopilotResult.campaignId}`}>
                     Open Emails &amp; Launch
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -384,26 +418,23 @@ export default function DashboardOverviewPage() {
         </CardContent>
       </Card>
 
-      {/* Clean 4-Metric Row */}
+      {/* Clean 4-Metric Poster KPI Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {[
-          { label: "Campaigns", value: campaigns.length, icon: Send },
-          { label: "Leads", value: totalLeads, icon: Users },
-          { label: "Emails Sent", value: emailsSent, icon: MailCheck },
-          { label: "Replies", value: totalReplies, icon: MessageSquareReply },
-        ].map((kpi) => {
+        {KPI_ITEMS.map((kpi) => {
           const Icon = kpi.icon;
           return (
-            <Card key={kpi.label}>
+            <Card key={kpi.label} className={kpi.shadow}>
               <CardContent className="p-4 flex items-center justify-between">
                 <div>
-                  <span className="text-xs font-medium text-slate-500">{kpi.label}</span>
-                  <div className="mt-1 font-display text-2xl font-bold text-slate-900">
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#4D4A5E]">
+                    {kpi.label}
+                  </span>
+                  <div className="mt-1 font-display text-3xl font-extrabold text-[#14121B] tabular-nums">
                     {loading ? "—" : kpi.value}
                   </div>
                 </div>
-                <div className="rounded-lg bg-blue-50 p-2 text-blue-600">
-                  <Icon className="h-4 w-4" strokeWidth={1.6} />
+                <div className={`rounded-xl border-2 border-[#14121B] p-2.5 ${kpi.iconBg}`}>
+                  <Icon className="h-4 w-4" strokeWidth={2.2} />
                 </div>
               </CardContent>
             </Card>
@@ -415,16 +446,16 @@ export default function DashboardOverviewPage() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center justify-between text-base">
+            <CardTitle className="flex items-center justify-between text-base font-extrabold">
               <span>Your Campaigns</span>
-              <Link href="/campaigns" className="text-xs font-semibold text-blue-600 hover:underline">
+              <Link href="/campaigns" className="text-xs font-bold text-[#4B2BFF] hover:text-[#D8310E] hover:underline">
                 View All
               </Link>
             </CardTitle>
           </CardHeader>
           <CardContent>
             {campaigns.length === 0 ? (
-              <p className="text-xs text-slate-500 py-4 text-center">
+              <p className="text-xs font-medium text-[#4D4A5E] py-4 text-center">
                 No campaigns yet — run 1-Click Autopilot above to create your first campaign automatically.
               </p>
             ) : (
@@ -433,11 +464,11 @@ export default function DashboardOverviewPage() {
                   <Link
                     key={c.id}
                     href={`/campaigns/${c.id}`}
-                    className="flex items-center justify-between rounded-xl border border-slate-200 px-3.5 py-2.5 hover:bg-slate-50"
+                    className="flex items-center justify-between rounded-xl border-2 border-[#14121B]/20 bg-[#FAF7F0] px-3.5 py-2.5 hover:border-[#14121B] hover:bg-[#FFF7D6] transition-all"
                   >
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-slate-900">{c.name}</p>
-                      <p className="text-xs text-slate-500">
+                      <p className="truncate text-sm font-bold text-[#14121B]">{c.name}</p>
+                      <p className="text-xs font-medium text-[#4D4A5E] tabular-nums">
                         {c.summary_stats?.total_leads || 0} leads &middot; {c.summary_stats?.emails_sent || 0} sent
                       </p>
                     </div>
@@ -451,17 +482,17 @@ export default function DashboardOverviewPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center justify-between text-base">
+            <CardTitle className="flex items-center justify-between text-base font-extrabold">
               <span>Connected Sender Emails</span>
-              <Link href="/inboxes" className="text-xs font-semibold text-blue-600 hover:underline">
+              <Link href="/inboxes" className="text-xs font-bold text-[#4B2BFF] hover:text-[#D8310E] hover:underline">
                 + Connect Email
               </Link>
             </CardTitle>
           </CardHeader>
           <CardContent>
             {inboxes.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-200 p-5 text-center space-y-2">
-                <p className="text-xs text-slate-600">
+              <div className="rounded-2xl border-2 border-dashed border-[#14121B]/30 bg-[#FAF7F0] p-5 text-center space-y-2.5">
+                <p className="text-xs font-medium text-[#4D4A5E]">
                   Connect Gmail (App Password), Zoho, Outlook, or custom subdomain mailboxes for automated sending.
                 </p>
                 <Button size="sm" asChild>
@@ -473,11 +504,11 @@ export default function DashboardOverviewPage() {
                 {inboxes.slice(0, 4).map((box) => (
                   <div
                     key={box.id}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3.5 py-2.5"
+                    className="flex items-center justify-between gap-3 rounded-xl border-2 border-[#14121B]/20 bg-[#FAF7F0] px-3.5 py-2.5"
                   >
                     <div className="min-w-0">
-                      <p className="truncate font-mono text-xs font-semibold text-slate-900">{box.email}</p>
-                      <p className="text-xs text-slate-500">
+                      <p className="truncate font-mono text-xs font-bold text-[#14121B]">{box.email}</p>
+                      <p className="text-xs font-medium text-[#4D4A5E] tabular-nums">
                         Today: {box.sent_today} / {box.daily_limit}
                       </p>
                     </div>

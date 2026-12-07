@@ -30,46 +30,46 @@ export default function UnsubscribePage() {
   }, [params?.token]);
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center px-4">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+    <div className="min-h-screen poster-grid-bg flex flex-col items-center justify-center px-4">
+      <div className="w-full max-w-md rounded-3xl border-2 border-[#14121B] bg-white p-8 text-center shadow-[8px_8px_0px_#14121B]">
         <div className="flex justify-center">
           <BrandLogo />
         </div>
 
         <div className="mt-6">
           {status === "loading" && (
-            <div className="flex flex-col items-center gap-3 text-slate-600">
-              <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-              <p className="text-sm">Processing your opt-out preference...</p>
+            <div className="flex flex-col items-center gap-3 text-[#4D4A5E]">
+              <Loader2 className="h-8 w-8 animate-spin text-[#4B2BFF]" />
+              <p className="text-sm font-medium">Processing your opt-out preference...</p>
             </div>
           )}
 
           {status === "done" && (
             <div className="space-y-3">
-              <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-500" strokeWidth={1.5} />
-              <h1 className="font-display text-xl font-semibold text-slate-900">
+              <CheckCircle2 className="mx-auto h-10 w-10 text-[#055C42]" strokeWidth={2} />
+              <h1 className="font-display text-xl font-extrabold text-[#14121B]">
                 Unsubscribed Successfully
               </h1>
               {email && (
-                <p className="font-mono text-xs text-slate-500">{email}</p>
+                <p className="font-mono text-xs font-semibold text-[#4D4A5E]">{email}</p>
               )}
-              <p className="text-sm text-slate-600">{message}</p>
+              <p className="text-sm text-[#4D4A5E]">{message}</p>
             </div>
           )}
 
           {status === "error" && (
             <div className="space-y-3">
-              <XCircle className="mx-auto h-10 w-10 text-red-500" strokeWidth={1.5} />
-              <h1 className="font-display text-xl font-semibold text-slate-900">
+              <XCircle className="mx-auto h-10 w-10 text-[#BE123C]" strokeWidth={2} />
+              <h1 className="font-display text-xl font-extrabold text-[#14121B]">
                 Opt-Out Link Invalid
               </h1>
-              <p className="text-sm text-slate-600">{message}</p>
+              <p className="text-sm text-[#4D4A5E]">{message}</p>
             </div>
           )}
         </div>
 
-        <div className="mt-8 border-t border-slate-100 pt-4">
-          <Link href="/" className="text-xs font-medium text-blue-600 hover:text-blue-700">
+        <div className="mt-8 border-t-2 border-[#14121B]/10 pt-4">
+          <Link href="/" className="text-xs font-bold text-[#4B2BFF] hover:text-[#D8310E] underline">
             Return to homepage
           </Link>
         </div>

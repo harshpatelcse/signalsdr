@@ -211,10 +211,10 @@ function OnboardingWorkflow() {
     <div className="space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+          <h1 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight text-[#14121B]">
             Tell AI About Your Business
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm font-medium text-[#4D4A5E]">
             Share your website, file, or pitch — AI asks a few quick questions, then builds everything for you.
           </p>
         </div>
@@ -227,7 +227,7 @@ function OnboardingWorkflow() {
               const found = profiles.find((p) => p.id === e.target.value);
               if (found) hydrateProfile(found);
             }}
-            className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800"
+            className="h-10 rounded-xl border-2 border-[#14121B] bg-white px-3 text-sm font-semibold text-[#14121B] shadow-[2px_2px_0px_#14121B]"
           >
             {profiles.map((p) => (
               <option key={p.id} value={p.id}>
@@ -240,7 +240,7 @@ function OnboardingWorkflow() {
       </div>
 
       {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div className="rounded-xl border-2 border-[#BE123C] bg-[#FFF0F3] px-4 py-3 text-sm font-bold text-[#9F1239]">
           {error}
         </div>
       )}
@@ -249,7 +249,9 @@ function OnboardingWorkflow() {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            <Globe className="h-4 w-4 text-blue-600" strokeWidth={1.6} />
+            <span className="inline-flex rounded-lg border-2 border-[#14121B] bg-[#FFD22B] p-1.5 text-[#14121B]">
+              <Globe className="h-4 w-4" strokeWidth={2} />
+            </span>
             1. Drop Your Business Context
           </CardTitle>
           <CardDescription>
@@ -260,7 +262,7 @@ function OnboardingWorkflow() {
           <form onSubmit={handleIngest} className="space-y-5">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               <div className="space-y-2">
-                <label htmlFor="urlsInput" className="block text-sm font-medium text-slate-800">
+                <label htmlFor="urlsInput" className="block text-sm font-bold text-[#14121B]">
                   Website URL(s)
                 </label>
                 <Input
@@ -269,21 +271,21 @@ function OnboardingWorkflow() {
                   value={urlsInput}
                   onChange={(e) => setUrlsInput(e.target.value)}
                 />
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-[#4D4A5E]">
                   Automatically crawls Homepage, About, Pricing, and Case Studies into clean markdown.
                 </p>
               </div>
 
               <div className="space-y-2">
-                <label htmlFor="fileUpload" className="block text-sm font-medium text-slate-800">
+                <label htmlFor="fileUpload" className="block text-sm font-bold text-[#14121B]">
                   Upload Pitch Deck / Sales Doc (PDF, DOCX, TXT, MD &le; 10 MB)
                 </label>
                 <label
                   htmlFor="fileUpload"
-                  className="flex h-10 cursor-pointer items-center justify-between rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3.5 text-sm text-slate-600 hover:border-blue-500 hover:bg-blue-50/40 transition-colors"
+                  className="flex h-10 cursor-pointer items-center justify-between rounded-xl border-2 border-dashed border-[#14121B]/50 bg-[#FAF7F0] px-3.5 text-sm font-medium text-[#4D4A5E] hover:border-[#4B2BFF] hover:bg-[#EDE9FF]/50 transition-colors"
                 >
                   <span className="flex items-center gap-2 truncate">
-                    <Upload className="h-4 w-4 text-blue-600 shrink-0" strokeWidth={1.5} />
+                    <Upload className="h-4 w-4 text-[#4B2BFF] shrink-0" strokeWidth={2} />
                     {selectedFiles.length > 0
                       ? selectedFiles.map((f) => f.name).join(", ")
                       : "Choose PDF, DOCX, TXT, or MD file..."}
@@ -302,10 +304,10 @@ function OnboardingWorkflow() {
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <label htmlFor="rawText" className="block text-sm font-medium text-slate-800">
+                <label htmlFor="rawText" className="block text-sm font-bold text-[#14121B]">
                   Quick Pitch / Product Notes
                 </label>
-                <span className="font-mono text-xs text-slate-400">
+                <span className="font-mono text-xs font-semibold text-[#635F75]">
                   {rawText.length} / 10,000
                 </span>
               </div>
@@ -342,17 +344,19 @@ function OnboardingWorkflow() {
       {activeProfile && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Extracted Profile Card */}
-          <Card className="lg:col-span-5">
+          <Card className="lg:col-span-5 bg-[#FFFDF7]">
             <CardHeader>
               <div className="flex items-center justify-between">
                 <CardTitle className="flex items-center gap-2">
-                  <FileText className="h-4 w-4 text-blue-600" strokeWidth={1.6} />
+                  <span className="inline-flex rounded-lg border-2 border-[#14121B] bg-[#EDE9FF] p-1.5 text-[#371AD6]">
+                    <FileText className="h-4 w-4" strokeWidth={2} />
+                  </span>
                   Extracted Business Profile
                 </CardTitle>
                 <button
                   type="button"
                   onClick={() => setShowMarkdown((s) => !s)}
-                  className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
+                  className="text-xs font-bold text-[#4B2BFF] hover:text-[#D8310E] hover:underline cursor-pointer"
                 >
                   {showMarkdown ? "Hide Markdown" : "View Raw Markdown"}
                 </button>
@@ -360,41 +364,41 @@ function OnboardingWorkflow() {
             </CardHeader>
             <CardContent className="space-y-4">
               {showMarkdown ? (
-                <pre className="max-h-96 overflow-auto rounded-xl border border-slate-200 bg-slate-50 p-3.5 font-mono text-xs text-slate-700 whitespace-pre-wrap">
+                <pre className="max-h-96 overflow-auto rounded-xl border-2 border-[#14121B]/20 bg-[#FAF7F0] p-3.5 font-mono text-xs text-[#14121B] whitespace-pre-wrap">
                   {activeProfile.extracted_markdown || activeProfile.raw_text}
                 </pre>
               ) : (
                 <div className="space-y-3 text-sm">
                   <div>
-                    <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#635F75]">
                       Company
                     </span>
-                    <p className="font-semibold text-slate-900">
+                    <p className="font-bold text-[#14121B]">
                       {activeProfile.business_summary?.company_name || "Detected Business"}
                     </p>
                   </div>
                   <div>
-                    <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#635F75]">
                       Product &amp; Positioning
                     </span>
-                    <p className="text-slate-700 leading-relaxed">
+                    <p className="text-[#4D4A5E] leading-relaxed">
                       {activeProfile.business_summary?.product_summary || "—"}
                     </p>
                   </div>
                   <div>
-                    <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#635F75]">
                       Pricing Model
                     </span>
-                    <p className="text-slate-700">
+                    <p className="text-[#4D4A5E]">
                       {activeProfile.business_summary?.pricing_model || "Unknown"}
                     </p>
                   </div>
                   {(activeProfile.business_summary?.differentiators || []).length > 0 && (
                     <div>
-                      <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      <span className="text-xs font-bold uppercase tracking-wider text-[#635F75]">
                         Differentiators
                       </span>
-                      <ul className="mt-1 list-disc pl-4 space-y-1 text-xs text-slate-600">
+                      <ul className="mt-1 list-disc pl-4 space-y-1 text-xs text-[#4D4A5E]">
                         {activeProfile.business_summary.differentiators.map((d: string, i: number) => (
                           <li key={i}>{d}</li>
                         ))}
@@ -410,7 +414,9 @@ function OnboardingWorkflow() {
           <Card className="lg:col-span-7">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
-                <MessageSquare className="h-4 w-4 text-blue-600" strokeWidth={1.6} />
+                <span className="inline-flex rounded-lg border-2 border-[#14121B] bg-[#FF4D24] p-1.5 text-[#14121B]">
+                  <MessageSquare className="h-4 w-4" strokeWidth={2} />
+                </span>
                 2. AI Cross-Questioning ({(activeProfile.cross_questions || []).length} Targeted Questions)
               </CardTitle>
               <CardDescription>
@@ -422,16 +428,16 @@ function OnboardingWorkflow() {
                 {(activeProfile.cross_questions || []).map((q: CrossQuestion, idx: number) => (
                   <div
                     key={q.id}
-                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2.5"
+                    className="rounded-2xl border-2 border-[#14121B]/20 bg-[#FAF7F0] p-4 space-y-2.5"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-semibold text-blue-600">
+                      <span className="font-mono text-xs font-bold text-[#4B2BFF]">
                         Q{idx + 1} &middot; {q.field}
                       </span>
                     </div>
-                    <p className="text-sm font-semibold text-slate-900">{q.question}</p>
+                    <p className="text-sm font-bold text-[#14121B]">{q.question}</p>
                     {q.why_it_matters && (
-                      <p className="text-xs text-slate-500">{q.why_it_matters}</p>
+                      <p className="text-xs text-[#4D4A5E]">{q.why_it_matters}</p>
                     )}
 
                     {(q.quick_chips || []).length > 0 && (
@@ -443,10 +449,10 @@ function OnboardingWorkflow() {
                               key={chip}
                               type="button"
                               onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: chip }))}
-                              className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                              className={`rounded-full border-2 border-[#14121B] px-3 py-1 text-xs font-bold transition-all cursor-pointer ${
                                 selected
-                                  ? "border-blue-600 bg-blue-600 text-white"
-                                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                                  ? "bg-[#14121B] text-[#FFD22B] shadow-[2px_2px_0px_#FF4D24]"
+                                  : "bg-white text-[#14121B] hover:bg-[#FFF7D6]"
                               }`}
                             >
                               {chip}
@@ -482,9 +488,9 @@ function OnboardingWorkflow() {
                   </Button>
                   <Button
                     type="button"
+                    variant="violet"
                     onClick={handleAutoFinishFromQuestions}
                     disabled={autoFinishing || synthesizing}
-                    className="bg-blue-600 hover:bg-blue-700"
                   >
                     {autoFinishing ? (
                       <>
@@ -507,7 +513,7 @@ function OnboardingWorkflow() {
 
       {/* Step 3: Structured Editable & Lockable ICP Blueprint */}
       {icpDraft && activeProfile && (
-        <Card className={activeProfile.is_icp_locked ? "border-emerald-300 ring-1 ring-emerald-200" : ""}>
+        <Card className={activeProfile.is_icp_locked ? "shadow-[6px_6px_0px_#14EB9B]" : ""}>
           <CardHeader>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -553,9 +559,9 @@ function OnboardingWorkflow() {
 
                 {activeProfile.is_icp_locked && (
                   <Button
+                    variant="mint"
                     onClick={handleCreateCampaignFromIcp}
                     disabled={creatingCampaign}
-                    className="bg-emerald-600 hover:bg-emerald-700"
                   >
                     {creatingCampaign ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -571,7 +577,7 @@ function OnboardingWorkflow() {
 
           <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              <label className="text-xs font-bold uppercase tracking-wider text-[#4D4A5E]">
                 Target Industries (comma-separated)
               </label>
               <Input
@@ -587,7 +593,7 @@ function OnboardingWorkflow() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              <label className="text-xs font-bold uppercase tracking-wider text-[#4D4A5E]">
                 Buyer Personas / Job Titles
               </label>
               <Input
@@ -603,7 +609,7 @@ function OnboardingWorkflow() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              <label className="text-xs font-bold uppercase tracking-wider text-[#4D4A5E]">
                 Geographies
               </label>
               <Input
@@ -619,14 +625,14 @@ function OnboardingWorkflow() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              <label className="text-xs font-bold uppercase tracking-wider text-[#4D4A5E]">
                 Tone of Voice
               </label>
               <select
                 disabled={activeProfile.is_icp_locked}
                 value={icpDraft.tone_of_voice || "Direct"}
                 onChange={(e) => setIcpDraft({ ...icpDraft, tone_of_voice: e.target.value })}
-                className="flex h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 disabled:opacity-60"
+                className="flex h-10 w-full rounded-xl border-2 border-[#14121B]/80 bg-white px-3 text-sm font-medium text-[#14121B] disabled:opacity-60"
               >
                 <option value="Direct">Direct</option>
                 <option value="Consultative">Consultative</option>
@@ -635,7 +641,7 @@ function OnboardingWorkflow() {
             </div>
 
             <div className="space-y-1.5 md:col-span-2">
-              <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              <label className="text-xs font-bold uppercase tracking-wider text-[#4D4A5E]">
                 Primary Pain Point
               </label>
               <Input
@@ -646,7 +652,7 @@ function OnboardingWorkflow() {
             </div>
 
             <div className="space-y-1.5 md:col-span-2">
-              <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              <label className="text-xs font-bold uppercase tracking-wider text-[#4D4A5E]">
                 Value Proposition
               </label>
               <Textarea
@@ -658,7 +664,7 @@ function OnboardingWorkflow() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              <label className="text-xs font-bold uppercase tracking-wider text-[#4D4A5E]">
                 Desired Low-Friction CTA
               </label>
               <Input
@@ -676,7 +682,7 @@ function OnboardingWorkflow() {
 
 export default function OnboardingPage() {
   return (
-    <Suspense fallback={<div className="p-8 text-sm text-slate-500">Loading onboarding...</div>}>
+    <Suspense fallback={<div className="p-8 text-sm font-medium text-[#4D4A5E]">Loading onboarding...</div>}>
       <OnboardingWorkflow />
     </Suspense>
   );

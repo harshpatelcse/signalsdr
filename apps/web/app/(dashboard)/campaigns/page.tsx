@@ -59,17 +59,17 @@ export default function CampaignsPage() {
     <div className="space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+          <h1 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight text-[#14121B]">
             Outbound Campaigns
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm font-medium text-[#4D4A5E]">
             Configure custom AI prompts, multi-step follow-up timelines, and round-robin subdomain sending.
           </p>
         </div>
       </div>
 
       {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div className="rounded-xl border-2 border-[#BE123C] bg-[#FFF0F3] px-4 py-3 text-sm font-bold text-[#9F1239]">
           {error}
         </div>
       )}
@@ -78,7 +78,9 @@ export default function CampaignsPage() {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            <Plus className="h-4 w-4 text-blue-600" />
+            <span className="inline-flex rounded-lg border-2 border-[#14121B] bg-[#FF4D24] p-1.5 text-[#14121B]">
+              <Plus className="h-4 w-4" strokeWidth={2.2} />
+            </span>
             Create Campaign from ICP Blueprint
           </CardTitle>
           <CardDescription>
@@ -87,8 +89,8 @@ export default function CampaignsPage() {
         </CardHeader>
         <CardContent>
           {profiles.length === 0 && !loading ? (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-dashed border-slate-200 p-4">
-              <p className="text-sm text-slate-600">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border-2 border-dashed border-[#14121B]/30 bg-[#FAF7F0] p-4">
+              <p className="text-sm font-medium text-[#4D4A5E]">
                 Complete Context Ingestion &amp; ICP Interview first before creating a campaign.
               </p>
               <Button size="sm" asChild>
@@ -98,7 +100,7 @@ export default function CampaignsPage() {
           ) : (
             <form onSubmit={handleCreateCampaign} className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
               <div className="md:col-span-5 space-y-1.5">
-                <label className="text-xs font-medium text-slate-700">Campaign Name</label>
+                <label className="text-xs font-bold text-[#14121B]">Campaign Name</label>
                 <Input
                   required
                   placeholder="Q1 US SaaS Founders Outbound"
@@ -107,11 +109,11 @@ export default function CampaignsPage() {
                 />
               </div>
               <div className="md:col-span-5 space-y-1.5">
-                <label className="text-xs font-medium text-slate-700">Business / ICP Profile</label>
+                <label className="text-xs font-bold text-[#14121B]">Business / ICP Profile</label>
                 <select
                   value={selectedProfileId}
                   onChange={(e) => setSelectedProfileId(e.target.value)}
-                  className="flex h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800"
+                  className="flex h-10 w-full rounded-xl border-2 border-[#14121B]/80 bg-white px-3 text-sm font-medium text-[#14121B]"
                 >
                   {profiles.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -134,17 +136,19 @@ export default function CampaignsPage() {
       {/* Campaigns List */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {campaigns.map((camp) => (
-          <Card key={camp.id} className="hover:border-blue-300 transition-colors">
+          <Card key={camp.id} className="hover:-translate-y-0.5 hover:shadow-[6px_6px_0px_#4B2BFF] transition-all">
             <CardContent className="p-6 space-y-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <Send className="h-4 w-4 text-blue-600 shrink-0" strokeWidth={1.6} />
-                    <h3 className="truncate font-display text-lg font-semibold text-slate-900">
+                    <span className="inline-flex rounded-lg border border-[#14121B] bg-[#EDE9FF] p-1.5 text-[#4B2BFF] shrink-0">
+                      <Send className="h-3.5 w-3.5" strokeWidth={2} />
+                    </span>
+                    <h3 className="truncate font-display text-lg font-extrabold text-[#14121B]">
                       {camp.name}
                     </h3>
                   </div>
-                  <p className="mt-1 text-xs text-slate-500">
+                  <p className="mt-1 text-xs font-medium text-[#4D4A5E]">
                     {camp.sequence_steps?.length || 4} steps &middot; {camp.assigned_inbox_ids?.length || 0} assigned inboxes
                   </p>
                 </div>
@@ -161,30 +165,30 @@ export default function CampaignsPage() {
                 </Badge>
               </div>
 
-              <div className="grid grid-cols-4 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-center">
+              <div className="grid grid-cols-4 gap-2 rounded-2xl border-2 border-[#14121B]/15 bg-[#FAF7F0] p-3 text-center">
                 <div>
-                  <div className="font-display text-lg font-bold text-slate-900">
+                  <div className="font-display text-lg font-extrabold text-[#14121B] tabular-nums">
                     {camp.summary_stats?.total_leads || 0}
                   </div>
-                  <div className="text-[11px] text-slate-500">Leads</div>
+                  <div className="text-[11px] font-semibold text-[#4D4A5E]">Leads</div>
                 </div>
                 <div>
-                  <div className="font-display text-lg font-bold text-slate-900">
+                  <div className="font-display text-lg font-extrabold text-[#14121B] tabular-nums">
                     {camp.summary_stats?.verified_leads || 0}
                   </div>
-                  <div className="text-[11px] text-slate-500">Verified</div>
+                  <div className="text-[11px] font-semibold text-[#4D4A5E]">Verified</div>
                 </div>
                 <div>
-                  <div className="font-display text-lg font-bold text-slate-900">
+                  <div className="font-display text-lg font-extrabold text-[#14121B] tabular-nums">
                     {camp.summary_stats?.emails_sent || 0}
                   </div>
-                  <div className="text-[11px] text-slate-500">Sent</div>
+                  <div className="text-[11px] font-semibold text-[#4D4A5E]">Sent</div>
                 </div>
                 <div>
-                  <div className="font-display text-lg font-bold text-emerald-600">
+                  <div className="font-display text-lg font-extrabold text-[#055C42] tabular-nums">
                     {camp.summary_stats?.replied_leads || 0}
                   </div>
-                  <div className="text-[11px] text-slate-500">Replied</div>
+                  <div className="text-[11px] font-semibold text-[#4D4A5E]">Replied</div>
                 </div>
               </div>
 

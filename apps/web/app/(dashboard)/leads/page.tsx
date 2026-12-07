@@ -178,10 +178,10 @@ export default function LeadsPage() {
     <div className="space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+          <h1 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight text-[#14121B]">
             Lead Discovery &amp; MX/SMTP Verification
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm font-medium text-[#4D4A5E]">
             Module 3 — Auto-discover leads from your locked ICP or upload CSV lists with built-in MX &amp; SMTP verification.
           </p>
         </div>
@@ -194,7 +194,7 @@ export default function LeadsPage() {
               setSelectedCampaignId(e.target.value);
               fetchLeads(e.target.value, search, verFilter);
             }}
-            className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800"
+            className="h-10 rounded-xl border-2 border-[#14121B] bg-white px-3 text-sm font-semibold text-[#14121B] shadow-[2px_2px_0px_#14121B]"
           >
             <option value="">All Campaigns</option>
             {campaigns.map((c) => (
@@ -207,8 +207,8 @@ export default function LeadsPage() {
       </div>
 
       {campaigns.length === 0 && !loading && (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <p className="text-sm text-amber-900">
+        <div className="rounded-2xl border-2 border-[#14121B] bg-[#FFF7D6] p-5 shadow-[4px_4px_0px_#14121B] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <p className="text-sm font-bold text-[#14121B]">
             Create a campaign from a locked ICP Blueprint before discovering or importing leads.
           </p>
           <Button size="sm" asChild>
@@ -218,13 +218,13 @@ export default function LeadsPage() {
       )}
 
       {feedback && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 flex items-center gap-2">
-          <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+        <div className="rounded-xl border-2 border-[#14121B] bg-[#E2FCEF] px-4 py-3 text-sm font-bold text-[#055C42] shadow-[3px_3px_0px_#14121B] flex items-center gap-2">
+          <CheckCircle2 className="h-4 w-4 text-[#055C42] shrink-0" />
           <span>{feedback}</span>
         </div>
       )}
       {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div className="rounded-xl border-2 border-[#BE123C] bg-[#FFF0F3] px-4 py-3 text-sm font-bold text-[#9F1239]">
           {error}
         </div>
       )}
@@ -234,7 +234,9 @@ export default function LeadsPage() {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-blue-600" strokeWidth={1.6} />
+              <span className="inline-flex rounded-lg border-2 border-[#14121B] bg-[#FFD22B] p-1.5 text-[#14121B]">
+                <Sparkles className="h-4 w-4" strokeWidth={2} />
+              </span>
               Hybrid ICP Lead Discovery
             </CardTitle>
             <CardDescription>
@@ -244,7 +246,7 @@ export default function LeadsPage() {
           <CardContent className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="sm:col-span-2 space-y-1.5">
-                <label className="text-xs font-medium text-slate-700">
+                <label className="text-xs font-bold text-[#14121B]">
                   Optional Seed Company Domains
                 </label>
                 <Input
@@ -254,7 +256,7 @@ export default function LeadsPage() {
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-slate-700">Max Leads</label>
+                <label className="text-xs font-bold text-[#14121B]">Max Leads</label>
                 <Input
                   type="number"
                   min={1}
@@ -283,7 +285,9 @@ export default function LeadsPage() {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <FileSpreadsheet className="h-4 w-4 text-blue-600" strokeWidth={1.6} />
+              <span className="inline-flex rounded-lg border-2 border-[#14121B] bg-[#EDE9FF] p-1.5 text-[#371AD6]">
+                <FileSpreadsheet className="h-4 w-4" strokeWidth={2} />
+              </span>
               Bulk CSV Upload &amp; Auto-Map
             </CardTitle>
             <CardDescription>
@@ -292,9 +296,9 @@ export default function LeadsPage() {
           </CardHeader>
           <CardContent>
             <form onSubmit={handleCsvImport} className="space-y-4">
-              <label className="flex h-10 cursor-pointer items-center justify-between rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3.5 text-sm text-slate-600 hover:border-blue-500">
+              <label className="flex h-10 cursor-pointer items-center justify-between rounded-xl border-2 border-dashed border-[#14121B]/50 bg-[#FAF7F0] px-3.5 text-sm font-medium text-[#4D4A5E] hover:border-[#4B2BFF] hover:bg-[#EDE9FF]/50 transition-colors">
                 <span className="flex items-center gap-2 truncate">
-                  <Upload className="h-4 w-4 text-blue-600 shrink-0" />
+                  <Upload className="h-4 w-4 text-[#4B2BFF] shrink-0" />
                   {csvFile ? csvFile.name : "Choose .csv file (email, first_name, company_name...)"}
                 </span>
                 <input
@@ -306,7 +310,7 @@ export default function LeadsPage() {
               </label>
 
               <div className="flex flex-wrap items-center gap-3">
-                <Button type="submit" disabled={importing || !csvFile || !selectedCampaignId}>
+                <Button type="submit" variant="violet" disabled={importing || !csvFile || !selectedCampaignId}>
                   {importing ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -346,7 +350,7 @@ export default function LeadsPage() {
             <CardTitle>Prospects ({leads.length})</CardTitle>
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="relative">
-                <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#635F75]" />
                 <Input
                   placeholder="Search email or company..."
                   className="pl-9 w-56"
@@ -364,7 +368,7 @@ export default function LeadsPage() {
                   setVerFilter(e.target.value);
                   fetchLeads(selectedCampaignId, search, e.target.value);
                 }}
-                className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800"
+                className="h-10 rounded-xl border-2 border-[#14121B]/80 bg-white px-3 text-sm font-semibold text-[#14121B]"
               >
                 <option value="">All Statuses</option>
                 <option value="VALID">VALID</option>
@@ -379,7 +383,7 @@ export default function LeadsPage() {
         <CardContent className="p-0">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-y border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
+              <thead className="border-y-2 border-[#14121B]/15 bg-[#FAF7F0] text-xs font-bold uppercase tracking-wider text-[#4D4A5E]">
                 <tr>
                   <th className="px-6 py-3">Prospect</th>
                   <th className="px-6 py-3">Company &amp; Role</th>
@@ -389,10 +393,10 @@ export default function LeadsPage() {
                   <th className="px-6 py-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-[#14121B]/10">
                 {leads.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-6 py-10 text-center text-sm text-slate-500">
+                    <td colSpan={6} className="px-6 py-10 text-center text-sm font-medium text-[#4D4A5E]">
                       No leads yet. Run Hybrid ICP Discovery or import a CSV above.
                     </td>
                   </tr>
@@ -401,22 +405,22 @@ export default function LeadsPage() {
                     <tr
                       key={l.id}
                       onClick={() => setSelectedLead(l)}
-                      className="hover:bg-slate-50/70 cursor-pointer"
+                      className="hover:bg-[#FFF7D6]/45 cursor-pointer transition-colors"
                     >
                       <td className="px-6 py-3.5">
-                        <p className="font-medium text-slate-900">
+                        <p className="font-bold text-[#14121B]">
                           {l.first_name || l.last_name
                             ? `${l.first_name} ${l.last_name}`.trim()
                             : "—"}
                         </p>
-                        <p className="font-mono text-xs text-slate-600">{l.email}</p>
+                        <p className="font-mono text-xs text-[#4D4A5E]">{l.email}</p>
                       </td>
                       <td className="px-6 py-3.5">
-                        <p className="font-medium text-slate-800">{l.company_name || "—"}</p>
-                        <p className="text-xs text-slate-500">{l.job_title || "—"}</p>
+                        <p className="font-semibold text-[#14121B]">{l.company_name || "—"}</p>
+                        <p className="text-xs text-[#4D4A5E]">{l.job_title || "—"}</p>
                         {l.enrichment_data?.match_reason && (
                           <p
-                            className="mt-0.5 max-w-[240px] truncate text-[11px] font-medium text-blue-600"
+                            className="mt-0.5 max-w-[240px] truncate text-[11px] font-bold text-[#4B2BFF]"
                             title={l.enrichment_data.match_reason}
                           >
                             Fit: {l.enrichment_data.match_reason}
@@ -427,7 +431,7 @@ export default function LeadsPage() {
                         <div className="space-y-1">
                           {verBadge(l.verification_status)}
                           {l.enrichment_data?.verification_reason && (
-                            <p className="max-w-[200px] truncate text-[11px] text-slate-400">
+                            <p className="max-w-[200px] truncate text-[11px] text-[#635F75]">
                               {l.enrichment_data.verification_reason}
                             </p>
                           )}
@@ -446,14 +450,14 @@ export default function LeadsPage() {
                           {l.sequence_status}
                         </Badge>
                       </td>
-                      <td className="px-6 py-3.5 font-mono text-xs text-slate-600">
+                      <td className="px-6 py-3.5 font-mono text-xs text-[#4D4A5E]">
                         {l.assigned_inbox_email || "Round-Robin"}
                       </td>
                       <td className="px-6 py-3.5 text-right" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
                           onClick={() => handleSuppress(l.id)}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-red-50 hover:text-red-700 hover:border-red-200 cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded-lg border-2 border-[#14121B]/25 bg-white px-2.5 py-1 text-xs font-bold text-[#4D4A5E] hover:bg-[#FFF0F3] hover:text-[#BE123C] hover:border-[#BE123C] cursor-pointer transition-colors"
                           title="Add to Global Suppression List"
                         >
                           <Ban className="h-3 w-3" />
@@ -472,72 +476,72 @@ export default function LeadsPage() {
       {/* Prospect Micro-Enrichment Modal */}
       {selectedLead && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#14121B]/70 p-4 backdrop-blur-xs"
           onClick={() => setSelectedLead(null)}
         >
           <div
-            className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4"
+            className="w-full max-w-lg rounded-3xl border-2 border-[#14121B] bg-white p-6 shadow-[8px_8px_0px_#14121B] space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="font-display text-lg font-semibold text-slate-900">
+                <h3 className="font-display text-lg font-extrabold text-[#14121B]">
                   {selectedLead.first_name || selectedLead.last_name
                     ? `${selectedLead.first_name} ${selectedLead.last_name}`.trim()
                     : selectedLead.email}
                 </h3>
-                <p className="font-mono text-xs text-slate-500">{selectedLead.email}</p>
+                <p className="font-mono text-xs text-[#4D4A5E]">{selectedLead.email}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedLead(null)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 cursor-pointer"
+                className="rounded-lg border-2 border-[#14121B] bg-[#FAF7F0] p-1.5 text-[#14121B] hover:bg-[#FFD22B] cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
+            <div className="grid grid-cols-2 gap-3 rounded-2xl border-2 border-[#14121B]/15 bg-[#FAF7F0] p-3.5 text-xs">
               <div>
-                <span className="text-slate-400">Company</span>
-                <p className="font-semibold text-slate-900">{selectedLead.company_name || "—"}</p>
+                <span className="text-[#635F75] font-semibold">Company</span>
+                <p className="font-bold text-[#14121B]">{selectedLead.company_name || "—"}</p>
               </div>
               <div>
-                <span className="text-slate-400">Title</span>
-                <p className="font-semibold text-slate-900">{selectedLead.job_title || "—"}</p>
+                <span className="text-[#635F75] font-semibold">Title</span>
+                <p className="font-bold text-[#14121B]">{selectedLead.job_title || "—"}</p>
               </div>
               <div>
-                <span className="text-slate-400">Verification</span>
+                <span className="text-[#635F75] font-semibold">Verification</span>
                 <p className="mt-0.5">{verBadge(selectedLead.verification_status)}</p>
               </div>
               <div>
-                <span className="text-slate-400">Source</span>
-                <p className="font-mono text-slate-700">{selectedLead.enrichment_data?.source || "—"}</p>
+                <span className="text-[#635F75] font-semibold">Source</span>
+                <p className="font-mono font-semibold text-[#14121B]">{selectedLead.enrichment_data?.source || "—"}</p>
               </div>
             </div>
 
             <div className="space-y-2 text-xs">
               {selectedLead.enrichment_data?.match_reason && (
                 <div className="space-y-1">
-                  <span className="font-semibold uppercase tracking-wider text-blue-600">
+                  <span className="font-bold uppercase tracking-wider text-[#4B2BFF]">
                     Problem &rarr; Solution AI Fit
                   </span>
-                  <p className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 leading-relaxed text-slate-800">
+                  <p className="rounded-xl border-2 border-[#14121B]/15 bg-[#EDE9FF] p-3 leading-relaxed font-medium text-[#14121B]">
                     {selectedLead.enrichment_data.match_reason}
                   </p>
                 </div>
               )}
-              <span className="block font-semibold uppercase tracking-wider text-slate-400">
+              <span className="block font-bold uppercase tracking-wider text-[#635F75]">
                 Micro-Enrichment Context
               </span>
-              <p className="rounded-xl border border-slate-200 bg-white p-3 leading-relaxed text-slate-700">
+              <p className="rounded-xl border-2 border-[#14121B]/15 bg-white p-3 leading-relaxed text-[#4D4A5E]">
                 {selectedLead.enrichment_data?.company_summary ||
                   selectedLead.enrichment_data?.meta_description ||
                   selectedLead.enrichment_data?.headline ||
                   "No website micro-enrichment captured yet."}
               </p>
               {selectedLead.enrichment_data?.verification_reason && (
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-[#635F75]">
                   MX/SMTP Check: {selectedLead.enrichment_data.verification_reason}
                 </p>
               )}
@@ -546,7 +550,7 @@ export default function LeadsPage() {
                   href={selectedLead.company_website}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 font-semibold text-blue-600 hover:underline"
+                  className="inline-flex items-center gap-1 font-bold text-[#4B2BFF] hover:text-[#D8310E] hover:underline"
                 >
                   Open {selectedLead.company_website}
                   <ExternalLink className="h-3 w-3" />

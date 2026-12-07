@@ -57,13 +57,13 @@ export function FaqAndFooter() {
   return (
     <>
       {/* Section 8: FAQ Accordion */}
-      <section className="py-24 lg:py-32 bg-white">
+      <section className="py-24 lg:py-32 poster-grid-bg">
         <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
           <div className="text-center">
-            <h2 className="font-display text-3xl md:text-4xl font-bold tracking-tight text-slate-900">
+            <h2 className="font-display text-3xl md:text-5xl font-extrabold tracking-[-0.03em] text-[#14121B]">
               Frequently Asked Questions
             </h2>
-            <p className="mt-3 text-base text-slate-600">
+            <p className="mt-3 text-base text-[#4D4A5E]">
               Clear answers on deliverability, free-tier limits, and compliance.
             </p>
           </div>
@@ -71,7 +71,7 @@ export function FaqAndFooter() {
           <Accordion.Root
             type="single"
             collapsible
-            className="mt-10 divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white px-6"
+            className="mt-10 divide-y-2 divide-[#14121B]/15 rounded-3xl border-2 border-[#14121B] bg-white px-6 shadow-[7px_7px_0px_#14121B]"
             onValueChange={(val) => {
               if (val) trackEvent("faq_expanded", { question: val });
             }}
@@ -79,15 +79,17 @@ export function FaqAndFooter() {
             {FAQS.map((item, idx) => (
               <Accordion.Item key={item.q} value={`faq-${idx}`} className="py-1">
                 <Accordion.Header>
-                  <Accordion.Trigger className="group flex w-full items-center justify-between gap-4 py-4 text-left text-base font-semibold text-slate-900 transition-colors hover:text-blue-600 cursor-pointer">
+                  <Accordion.Trigger className="group flex w-full items-center justify-between gap-4 py-5 text-left text-base font-bold text-[#14121B] transition-colors hover:text-[#4B2BFF] cursor-pointer">
                     <span>{item.q}</span>
-                    <ChevronDown
-                      className="h-5 w-5 shrink-0 text-slate-400 transition-transform duration-200 group-data-[state=open]:rotate-180 group-data-[state=open]:text-blue-600"
-                      strokeWidth={1.5}
-                    />
+                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-2 border-[#14121B] bg-[#FAF7F0] text-[#14121B] transition-colors group-data-[state=open]:bg-[#FFD22B]">
+                      <ChevronDown
+                        className="h-4 w-4 transition-transform duration-200 group-data-[state=open]:rotate-180"
+                        strokeWidth={2.2}
+                      />
+                    </span>
                   </Accordion.Trigger>
                 </Accordion.Header>
-                <Accordion.Content className="pb-4 text-sm leading-relaxed text-slate-600">
+                <Accordion.Content className="pb-5 text-sm leading-relaxed text-[#4D4A5E]">
                   {item.a}
                 </Accordion.Content>
               </Accordion.Item>
@@ -96,13 +98,16 @@ export function FaqAndFooter() {
         </div>
       </section>
 
-      {/* Section 9: Final CTA Banner & Minimal Footer */}
-      <section className="pb-20 px-4 sm:px-6 lg:px-8">
-        <div className="mx-auto max-w-7xl rounded-3xl bg-[#09090B] px-6 py-14 sm:px-12 sm:py-16 text-center border border-zinc-800">
-          <h2 className="mx-auto max-w-2xl font-display text-3xl md:text-4xl font-bold tracking-tight text-white">
-            Launch Your First Autonomous Outbound Campaign in 10 Minutes
+      {/* Section 9: Final CTA Poster Banner */}
+      <section className="pb-24 px-4 sm:px-6 lg:px-8 poster-grid-bg">
+        <div className="mx-auto max-w-7xl rounded-3xl border-2 border-[#14121B] bg-[#4B2BFF] px-6 py-16 sm:px-12 sm:py-20 text-center shadow-[10px_10px_0px_#14121B] relative overflow-hidden">
+          <div className="inline-flex items-center rounded-full border-2 border-[#14121B] bg-[#FFD22B] px-4 py-1 text-xs font-extrabold uppercase tracking-wider text-[#14121B] shadow-[3px_3px_0px_#14121B]">
+            READY IN UNDER 10 MINUTES
+          </div>
+          <h2 className="mx-auto mt-6 max-w-3xl font-display text-3xl md:text-5xl font-extrabold tracking-[-0.03em] text-white leading-[1.08]">
+            Launch Your First Autonomous Outbound Campaign Today
           </h2>
-          <p className="mx-auto mt-4 max-w-xl text-base text-zinc-400">
+          <p className="mx-auto mt-4 max-w-xl text-base text-[#EAE6FF]">
             Drop your website URL, answer 5 smart questions, and start booking qualified B2B replies without burning your main domain.
           </p>
           <div className="mt-8 flex justify-center">
@@ -113,57 +118,57 @@ export function FaqAndFooter() {
             >
               <Link href="/signup">
                 Start Free Now
-                <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
+                <ArrowRight className="h-4 w-4" strokeWidth={2.2} />
               </Link>
             </Button>
           </div>
         </div>
       </section>
 
-      <footer className="border-t border-slate-200 bg-slate-50/50 py-14">
+      <footer className="border-t-2 border-[#14121B] bg-[#F3EDE0] py-14">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-10">
             <div className="md:col-span-5 space-y-3">
               <BrandLogo />
-              <p className="max-w-xs text-sm text-slate-600 leading-relaxed">
+              <p className="max-w-xs text-sm text-[#4D4A5E] leading-relaxed">
                 All-in-one autonomous B2B AI SDR built for deliverability-first founders, agencies, and lean sales teams.
               </p>
             </div>
 
             <div className="md:col-span-7 grid grid-cols-2 sm:grid-cols-3 gap-8 text-sm">
               <div>
-                <h4 className="font-semibold text-slate-900">Product</h4>
-                <ul className="mt-3 space-y-2.5 text-slate-600">
-                  <li><a href="#how-it-works" className="hover:text-slate-900">How It Works</a></li>
-                  <li><a href="#features" className="hover:text-slate-900">Prompt Studio</a></li>
-                  <li><a href="#deliverability" className="hover:text-slate-900">Deliverability</a></li>
-                  <li><a href="#pricing" className="hover:text-slate-900">Pricing</a></li>
+                <h4 className="font-display font-bold text-[#14121B]">Product</h4>
+                <ul className="mt-3 space-y-2.5 text-[#4D4A5E]">
+                  <li><a href="#how-it-works" className="hover:text-[#D8310E] font-medium">How It Works</a></li>
+                  <li><a href="#features" className="hover:text-[#D8310E] font-medium">Prompt Studio</a></li>
+                  <li><a href="#deliverability" className="hover:text-[#D8310E] font-medium">Deliverability</a></li>
+                  <li><a href="#pricing" className="hover:text-[#D8310E] font-medium">Pricing</a></li>
                 </ul>
               </div>
               <div>
-                <h4 className="font-semibold text-slate-900">Workspace</h4>
-                <ul className="mt-3 space-y-2.5 text-slate-600">
-                  <li><Link href="/signup" className="hover:text-slate-900">Create Account</Link></li>
-                  <li><Link href="/login" className="hover:text-slate-900">Sign In</Link></li>
-                  <li><Link href="/onboarding" className="hover:text-slate-900">ICP Interview</Link></li>
-                  <li><Link href="/inboxes" className="hover:text-slate-900">DNS Checker</Link></li>
+                <h4 className="font-display font-bold text-[#14121B]">Workspace</h4>
+                <ul className="mt-3 space-y-2.5 text-[#4D4A5E]">
+                  <li><Link href="/signup" className="hover:text-[#D8310E] font-medium">Create Account</Link></li>
+                  <li><Link href="/login" className="hover:text-[#D8310E] font-medium">Sign In</Link></li>
+                  <li><Link href="/onboarding" className="hover:text-[#D8310E] font-medium">ICP Interview</Link></li>
+                  <li><Link href="/inboxes" className="hover:text-[#D8310E] font-medium">DNS Checker</Link></li>
                 </ul>
               </div>
               <div>
-                <h4 className="font-semibold text-slate-900">Legal</h4>
-                <ul className="mt-3 space-y-2.5 text-slate-600">
+                <h4 className="font-display font-bold text-[#14121B]">Legal</h4>
+                <ul className="mt-3 space-y-2.5 text-[#4D4A5E]">
                   <li>
-                    <button type="button" onClick={() => setLegalModal("privacy")} className="hover:text-slate-900 cursor-pointer">
+                    <button type="button" onClick={() => setLegalModal("privacy")} className="hover:text-[#D8310E] font-medium cursor-pointer">
                       Privacy
                     </button>
                   </li>
                   <li>
-                    <button type="button" onClick={() => setLegalModal("terms")} className="hover:text-slate-900 cursor-pointer">
+                    <button type="button" onClick={() => setLegalModal("terms")} className="hover:text-[#D8310E] font-medium cursor-pointer">
                       Terms
                     </button>
                   </li>
                   <li>
-                    <button type="button" onClick={() => setLegalModal("antispam")} className="hover:text-slate-900 cursor-pointer">
+                    <button type="button" onClick={() => setLegalModal("antispam")} className="hover:text-[#D8310E] font-medium cursor-pointer">
                       Anti-Spam Policy
                     </button>
                   </li>
@@ -172,7 +177,7 @@ export function FaqAndFooter() {
             </div>
           </div>
 
-          <div className="mt-10 border-t border-slate-200 pt-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
+          <div className="mt-10 border-t-2 border-[#14121B]/15 pt-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs font-medium text-[#4D4A5E]">
             <p>&copy; {new Date().getFullYear()} {BRAND.name}. All rights reserved.</p>
             <p>CAN-SPAM · GDPR · India DPDP 2023 Compliant Outbound Engine</p>
           </div>
@@ -181,27 +186,27 @@ export function FaqAndFooter() {
 
       {legalModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#14121B]/70 p-4 backdrop-blur-xs"
           onClick={() => setLegalModal(null)}
         >
           <div
-            className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
+            className="w-full max-w-lg rounded-3xl border-2 border-[#14121B] bg-[#FAF7F0] p-6 shadow-[8px_8px_0px_#14121B]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-semibold text-slate-900">
+              <h3 className="font-display text-lg font-extrabold text-[#14121B]">
                 {LEGAL_COPY[legalModal].title}
               </h3>
               <button
                 type="button"
                 onClick={() => setLegalModal(null)}
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 cursor-pointer"
+                className="rounded-lg border-2 border-[#14121B] bg-white p-1.5 text-[#14121B] hover:bg-[#FFD22B] cursor-pointer"
                 aria-label="Close modal"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <p className="mt-3 text-sm leading-relaxed text-slate-600">
+            <p className="mt-3 text-sm leading-relaxed text-[#4D4A5E]">
               {LEGAL_COPY[legalModal].body}
             </p>
           </div>

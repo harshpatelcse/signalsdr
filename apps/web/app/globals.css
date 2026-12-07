@@ -1,26 +1,35 @@
 @import "tailwindcss";
 
 @theme inline {
-  --font-display: var(--font-plus-jakarta), ui-sans-serif, system-ui, sans-serif;
-  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-bricolage), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-dm-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
 
-  --color-signal-cobalt: #2563EB;
-  --color-cobalt-deep: #1D4ED8;
-  --color-cobalt-wash: #EFF6FF;
-  --color-deliverability-emerald: #10B981;
-  --color-emerald-wash: #ECFDF5;
-  --color-pure-canvas: #FFFFFF;
-  --color-cool-slate: #F8FAFC;
-  --color-crisp-mist: #E2E8F0;
-  --color-obsidian-ink: #0F172A;
-  --color-slate-ink: #475569;
-  --color-steel-muted: #94A3B8;
-  --color-deep-obsidian: #09090B;
-  --color-carbon-card: #18181B;
-  --color-graphite-line: #27272A;
-  --color-signal-amber: #F59E0B;
-  --color-alert-rose: #EF4444;
+  /* Upgraded Neo-Poster Palette */
+  --color-poster-paper: #FAF7F0;
+  --color-poster-cream: #F3EDE0;
+  --color-poster-card: #FFFFFF;
+  --color-poster-ink: #14121B;
+  --color-poster-muted: #4D4A5E;
+  --color-poster-subtle: #635F75;
+  --color-poster-void: #14121B;
+  --color-poster-void-card: #1D1A27;
+  --color-poster-void-line: #322E42;
+
+  /* Vibrant Print Accents */
+  --color-vermilion: #FF4D24;
+  --color-vermilion-deep: #D8310E;
+  --color-vermilion-wash: #FFF0EB;
+  --color-ultramarine: #4B2BFF;
+  --color-ultramarine-deep: #371AD6;
+  --color-ultramarine-wash: #EDE9FF;
+  --color-marigold: #FFD22B;
+  --color-marigold-wash: #FFF7D6;
+  --color-acid-mint: #14EB9B;
+  --color-mint-deep: #055C42;
+  --color-mint-wash: #E2FCEF;
+  --color-crimson: #E11D48;
+  --color-crimson-wash: #FFF0F3;
 }
 
 :root {
@@ -32,19 +41,79 @@ html {
 }
 
 body {
-  background-color: #FFFFFF;
-  color: #0F172A;
-  font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  background-color: #FAF7F0;
+  color: #14121B;
+  font-family: var(--font-dm-sans), ui-sans-serif, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
 h1, h2, h3, h4, .font-display {
-  font-family: var(--font-plus-jakarta), ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font-bricolage), ui-sans-serif, system-ui, sans-serif;
 }
 
 code, pre, .font-mono {
   font-family: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+/* Tactile Poster Halftone / Architectural Grid Backgrounds */
+.poster-grid-bg {
+  background-color: #FAF7F0;
+  background-image:
+    radial-gradient(rgba(20, 18, 27, 0.11) 1px, transparent 1px),
+    linear-gradient(to right, rgba(20, 18, 27, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(20, 18, 27, 0.035) 1px, transparent 1px);
+  background-size: 24px 24px, 72px 72px, 72px 72px;
+}
+
+.poster-cream-bg {
+  background-color: #F3EDE0;
+  background-image: radial-gradient(rgba(20, 18, 27, 0.09) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.poster-void-grid {
+  background-color: #14121B;
+  background-image:
+    radial-gradient(rgba(250, 247, 240, 0.09) 1px, transparent 1px),
+    linear-gradient(to right, rgba(250, 247, 240, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(250, 247, 240, 0.04) 1px, transparent 1px);
+  background-size: 24px 24px, 72px 72px, 72px 72px;
+}
+
+/* Subtle fixed poster paper grain overlay */
+.poster-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
+}
+
+/* Tactile Poster Surface Utilities */
+.poster-shadow {
+  box-shadow: 4px 4px 0px #14121B;
+}
+
+.poster-shadow-lg {
+  box-shadow: 7px 7px 0px #14121B;
+}
+
+.poster-shadow-vermilion {
+  box-shadow: 7px 7px 0px #FF4D24;
+}
+
+.poster-shadow-ultramarine {
+  box-shadow: 7px 7px 0px #4B2BFF;
+}
+
+@keyframes marquee-scroll {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.animate-poster-marquee {
+  animation: marquee-scroll 28s linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -53,5 +122,8 @@ code, pre, .font-mono {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+  .animate-poster-marquee {
+    animation: none !important;
   }
 }

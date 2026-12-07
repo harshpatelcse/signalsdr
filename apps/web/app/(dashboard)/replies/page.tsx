@@ -41,24 +41,24 @@ export default function UnifiedRepliesPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+          <h1 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight text-[#14121B]">
             Unified Reply Inbox
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm font-medium text-[#4D4A5E]">
             Module 6 — All incoming prospect replies across every connected subdomain inbox with auto-stopped follow-up threads.
           </p>
         </div>
 
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {["", "REPLY", "OOO", "UNSUBSCRIBE", "BOUNCE"].map((cls) => (
             <button
               key={cls || "ALL"}
               type="button"
               onClick={() => setFilterClass(cls)}
-              className={`rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+              className={`rounded-xl border-2 border-[#14121B] px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
                 filterClass === cls
-                  ? "border-blue-600 bg-blue-50 text-blue-700"
-                  : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  ? "bg-[#14121B] text-[#FFD22B] shadow-[2px_2px_0px_#FF4D24]"
+                  : "bg-white text-[#14121B] hover:bg-[#FFF7D6]"
               }`}
             >
               {cls || "All"}
@@ -68,13 +68,13 @@ export default function UnifiedRepliesPage() {
       </div>
 
       {loading ? (
-        <p className="text-sm text-slate-500">Loading unified replies...</p>
+        <p className="text-sm font-medium text-[#4D4A5E]">Loading unified replies...</p>
       ) : replies.length === 0 ? (
         <Card>
-          <CardContent className="p-10 text-center space-y-2">
-            <MessageSquareReply className="mx-auto h-8 w-8 text-slate-300" />
-            <p className="text-sm font-medium text-slate-700">No prospect replies detected yet</p>
-            <p className="text-xs text-slate-500">
+          <CardContent className="p-10 text-center space-y-2.5">
+            <MessageSquareReply className="mx-auto h-9 w-9 text-[#4B2BFF]" />
+            <p className="text-sm font-bold text-[#14121B]">No prospect replies detected yet</p>
+            <p className="text-xs font-medium text-[#4D4A5E]">
               Active subdomain inboxes poll IMAP every 5 minutes via cursor UID sync and automatically stop queued follow-ups on reply.
             </p>
           </CardContent>
@@ -88,14 +88,14 @@ export default function UnifiedRepliesPage() {
                 key={r.id}
                 type="button"
                 onClick={() => setSelectedId(r.id)}
-                className={`w-full text-left rounded-xl border p-4 transition-colors cursor-pointer ${
+                className={`w-full text-left rounded-2xl border-2 p-4 transition-all cursor-pointer ${
                   activeReply?.id === r.id
-                    ? "border-blue-600 bg-blue-50/40"
-                    : "border-slate-200 bg-white hover:bg-slate-50"
+                    ? "border-[#14121B] bg-[#FFF7D6] shadow-[4px_4px_0px_#14121B]"
+                    : "border-[#14121B]/25 bg-white hover:border-[#14121B] hover:bg-[#FAF7F0]"
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-sm text-slate-900 truncate">
+                  <span className="font-bold text-sm text-[#14121B] truncate">
                     {r.lead_name}
                   </span>
                   <Badge
@@ -110,10 +110,10 @@ export default function UnifiedRepliesPage() {
                     {r.classification}
                   </Badge>
                 </div>
-                <p className="mt-0.5 text-xs text-slate-500 truncate">
+                <p className="mt-0.5 text-xs font-medium text-[#4D4A5E] truncate">
                   {r.company_name} &middot; {r.campaign_name}
                 </p>
-                <p className="mt-2 text-xs text-slate-700 line-clamp-2">{r.body_snippet}</p>
+                <p className="mt-2 text-xs text-[#14121B] line-clamp-2">{r.body_snippet}</p>
               </button>
             ))}
           </div>
@@ -122,14 +122,14 @@ export default function UnifiedRepliesPage() {
           {activeReply && (
             <Card className="lg:col-span-7">
               <CardContent className="p-6 space-y-5">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b-2 border-[#14121B]/10 pb-4">
                   <div>
-                    <h2 className="font-display text-lg font-semibold text-slate-900">
+                    <h2 className="font-display text-lg font-extrabold text-[#14121B]">
                       {activeReply.subject || "(No Subject)"}
                     </h2>
-                    <p className="text-xs text-slate-500">
-                      From <span className="font-mono">{activeReply.from_email}</span> &rarr;{" "}
-                      <span className="font-mono">{activeReply.inbox_email}</span>
+                    <p className="text-xs font-medium text-[#4D4A5E]">
+                      From <span className="font-mono font-bold text-[#14121B]">{activeReply.from_email}</span> &rarr;{" "}
+                      <span className="font-mono font-bold text-[#14121B]">{activeReply.inbox_email}</span>
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -142,16 +142,16 @@ export default function UnifiedRepliesPage() {
 
                 {/* Sentiment Tags */}
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-medium text-slate-500">Tag Sentiment:</span>
+                  <span className="text-xs font-bold text-[#4D4A5E]">Tag Sentiment:</span>
                   {["INTERESTED", "QUESTION", "REFERRAL", "NOT_INTERESTED"].map((tag) => (
                     <button
                       key={tag}
                       type="button"
                       onClick={() => markSentiment(activeReply.id, tag)}
-                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold cursor-pointer ${
+                      className={`rounded-full border-2 border-[#14121B] px-3 py-0.5 text-[11px] font-bold transition-all cursor-pointer ${
                         activeReply.sentiment === tag
-                          ? "border-blue-600 bg-blue-600 text-white"
-                          : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                          ? "bg-[#4B2BFF] text-white shadow-[2px_2px_0px_#14121B]"
+                          : "bg-[#FAF7F0] text-[#14121B] hover:bg-[#FFD22B]"
                       }`}
                     >
                       {tag}
@@ -164,32 +164,32 @@ export default function UnifiedRepliesPage() {
                   {(activeReply.thread || []).map((t: any) => (
                     <div
                       key={t.step_number}
-                      className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1.5"
+                      className="rounded-2xl border-2 border-[#14121B]/15 bg-[#FAF7F0] p-4 space-y-1.5"
                     >
-                      <div className="flex items-center justify-between text-xs text-slate-500">
-                        <span className="font-mono font-semibold">
+                      <div className="flex items-center justify-between text-xs text-[#4D4A5E]">
+                        <span className="font-mono font-bold text-[#14121B]">
                           Outbound Step {t.step_number}
                         </span>
                         <Badge variant={t.status === "CANCELLED" ? "rose" : "slate"}>
                           {t.status}
                         </Badge>
                       </div>
-                      <p className="text-xs font-semibold text-slate-800">{t.subject}</p>
-                      <p className="text-xs text-slate-600 whitespace-pre-wrap">{t.body_text}</p>
+                      <p className="text-xs font-bold text-[#14121B]">{t.subject}</p>
+                      <p className="text-xs text-[#4D4A5E] whitespace-pre-wrap">{t.body_text}</p>
                     </div>
                   ))}
 
                   {/* Prospect Reply */}
-                  <div className="rounded-xl border-2 border-emerald-200 bg-emerald-50/40 p-4 space-y-2">
+                  <div className="rounded-2xl border-2 border-[#14121B] bg-[#E2FCEF] p-4 shadow-[4px_4px_0px_#14121B] space-y-2">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-emerald-800">
+                      <span className="font-extrabold text-[#055C42]">
                         Prospect Reply ({activeReply.from_email})
                       </span>
-                      <span className="font-mono text-slate-400">
+                      <span className="font-mono font-semibold text-[#055C42]">
                         {new Date(activeReply.received_at).toLocaleString()}
                       </span>
                     </div>
-                    <p className="text-sm text-slate-800 whitespace-pre-wrap">
+                    <p className="text-sm font-medium text-[#14121B] whitespace-pre-wrap">
                       {activeReply.body_snippet}
                     </p>
                   </div>

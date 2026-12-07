@@ -43,19 +43,19 @@ function LoginForm() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen poster-grid-bg flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8">
       <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
         <Link href="/" className="inline-flex justify-center">
           <BrandLogo />
         </Link>
-        <h1 className="mt-6 font-display text-2xl font-bold tracking-tight text-slate-900">
+        <h1 className="mt-6 font-display text-3xl font-extrabold tracking-tight text-[#14121B]">
           Sign in to your AI SDR workspace
         </h1>
-        <p className="mt-2 text-sm text-slate-600">
+        <p className="mt-2 text-sm font-medium text-[#4D4A5E]">
           Don&apos;t have an account?{" "}
           <Link
             href={nextUrlParam ? `/signup?url=${encodeURIComponent(nextUrlParam)}` : "/signup"}
-            className="font-semibold text-blue-600 hover:text-blue-700"
+            className="font-bold text-[#4B2BFF] hover:text-[#D8310E] underline decoration-2 underline-offset-2"
           >
             Start free
           </Link>
@@ -63,63 +63,66 @@ function LoginForm() {
       </div>
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
-          <ApiStatusBanner />
-          <form onSubmit={handleSubmit} className="space-y-5">
-            <div className="space-y-1.5">
-              <label htmlFor="email" className="block text-sm font-medium text-slate-800">
-                Work Email
-              </label>
-              <Input
-                id="email"
-                type="email"
-                required
-                autoComplete="email"
-                placeholder="alex@company.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="password" className="block text-sm font-medium text-slate-800">
-                Password
-              </label>
-              <Input
-                id="password"
-                type="password"
-                required
-                autoComplete="current-password"
-                placeholder="Enter your password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </div>
-
-            {error && (
-              <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
-                {error}
+        <div className="relative overflow-hidden rounded-3xl border-2 border-[#14121B] bg-white p-6 sm:p-8 shadow-[8px_8px_0px_#14121B]">
+          <div className="absolute inset-x-0 top-0 h-2 bg-[#FF4D24]" />
+          <div className="pt-1">
+            <ApiStatusBanner />
+            <form onSubmit={handleSubmit} className="space-y-5">
+              <div className="space-y-1.5">
+                <label htmlFor="email" className="block text-sm font-bold text-[#14121B]">
+                  Work Email
+                </label>
+                <Input
+                  id="email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  placeholder="alex@company.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
               </div>
-            )}
 
-            <Button type="submit" className="w-full" size="lg" disabled={loading}>
-              {loading ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Signing in...
-                </>
-              ) : (
-                <>
-                  Sign In
-                  <ArrowRight className="h-4 w-4" />
-                </>
+              <div className="space-y-1.5">
+                <label htmlFor="password" className="block text-sm font-bold text-[#14121B]">
+                  Password
+                </label>
+                <Input
+                  id="password"
+                  type="password"
+                  required
+                  autoComplete="current-password"
+                  placeholder="Enter your password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </div>
+
+              {error && (
+                <div className="rounded-xl border-2 border-[#BE123C] bg-[#FFF0F3] px-3.5 py-2.5 text-xs font-bold text-[#9F1239]">
+                  {error}
+                </div>
               )}
-            </Button>
-          </form>
 
-          <div className="mt-6 flex items-center gap-2 border-t border-slate-100 pt-4 text-xs text-slate-500">
-            <ShieldCheck className="h-4 w-4 text-emerald-500 shrink-0" strokeWidth={1.5} />
-            <span>Credentials &amp; BYOK keys are encrypted with AES-256-GCM.</span>
+              <Button type="submit" className="w-full" size="lg" disabled={loading}>
+                {loading ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Signing in...
+                  </>
+                ) : (
+                  <>
+                    Sign In
+                    <ArrowRight className="h-4 w-4" />
+                  </>
+                )}
+              </Button>
+            </form>
+
+            <div className="mt-6 flex items-center gap-2 border-t-2 border-[#14121B]/10 pt-4 text-xs font-medium text-[#4D4A5E]">
+              <ShieldCheck className="h-4 w-4 text-[#055C42] shrink-0" strokeWidth={2} />
+              <span>Credentials &amp; BYOK keys are encrypted with AES-256-GCM.</span>
+            </div>
           </div>
         </div>
       </div>
@@ -129,7 +132,7 @@ function LoginForm() {
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-slate-50" />}>
+    <Suspense fallback={<div className="min-h-screen poster-grid-bg" />}>
       <LoginForm />
     </Suspense>
   );

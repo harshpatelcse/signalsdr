@@ -204,22 +204,22 @@ export default function InboxesPage() {
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+        <h1 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight text-[#14121B]">
           Connected Sender Emails
         </h1>
-        <p className="mt-1 text-sm text-slate-600">
+        <p className="mt-1 text-sm font-medium text-[#4D4A5E]">
           Connect one or multiple Gmail or subdomain emails. SignalSDR rotates sending automatically across all active inboxes.
         </p>
       </div>
 
       {feedback && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 flex items-center gap-2">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+        <div className="rounded-xl border-2 border-[#14121B] bg-[#E2FCEF] px-4 py-3 text-sm font-bold text-[#055C42] shadow-[3px_3px_0px_#14121B] flex items-center gap-2">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-[#055C42]" />
           <span>{feedback}</span>
         </div>
       )}
       {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div className="rounded-xl border-2 border-[#BE123C] bg-[#FFF0F3] px-4 py-3 text-sm font-bold text-[#9F1239]">
           {error}
         </div>
       )}
@@ -230,10 +230,12 @@ export default function InboxesPage() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <CardTitle className="flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-blue-600" />
+                <span className="inline-flex rounded-lg border-2 border-[#14121B] bg-[#14EB9B] p-1.5 text-[#14121B]">
+                  <ShieldCheck className="h-4 w-4" strokeWidth={2} />
+                </span>
                 Connect Email Account in 10 Seconds
               </CardTitle>
-              <CardDescription>
+              <CardDescription className="mt-1">
                 Pick your provider, enter your email + App Password, and click Connect.
               </CardDescription>
             </div>
@@ -243,10 +245,10 @@ export default function InboxesPage() {
                   key={k}
                   type="button"
                   onClick={() => applyPreset(k)}
-                  className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                  className={`rounded-xl border-2 border-[#14121B] px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
                     selectedProvider === k
-                      ? "border-blue-600 bg-blue-600 text-white"
-                      : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                      ? "bg-[#14121B] text-[#FFD22B] shadow-[2px_2px_0px_#FF4D24]"
+                      : "bg-[#FAF7F0] text-[#14121B] hover:bg-[#FFF7D6]"
                   }`}
                 >
                   {cfg.label}
@@ -258,22 +260,23 @@ export default function InboxesPage() {
 
         <CardContent className="space-y-4">
           {selectedProvider === "google" && (
-            <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-xs text-slate-700 space-y-3">
+            <div className="rounded-2xl border-2 border-[#14121B] bg-[#EDE9FF] p-4 text-xs text-[#14121B] shadow-[3px_3px_0px_#14121B] space-y-3">
               {googleOAuthReady ? (
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <p className="font-semibold text-blue-950 text-sm">
+                    <p className="font-display font-extrabold text-[#14121B] text-sm">
                       Connect Any Normal Google Account in 1 Click
                     </p>
-                    <p className="text-slate-600 mt-0.5">
+                    <p className="text-[#4D4A5E] mt-0.5 font-medium">
                       Works with any regular @gmail.com account — zero 2FA or App Password setup needed.
                     </p>
                   </div>
                   <Button
                     type="button"
+                    variant="violet"
                     onClick={handleConnectWithGoogle}
                     disabled={startingGoogleOAuth}
-                    className="shrink-0 bg-blue-600 hover:bg-blue-700"
+                    className="shrink-0"
                   >
                     {startingGoogleOAuth ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -284,14 +287,14 @@ export default function InboxesPage() {
                 </div>
               ) : (
                 <div className="space-y-1">
-                  <p className="font-semibold text-blue-900">Using a Normal Gmail Account?</p>
-                  <p>
+                  <p className="font-bold text-[#14121B]">Using a Normal Gmail Account?</p>
+                  <p className="text-[#4D4A5E]">
                     On standard Gmail, Google only lets you create an App Password after enabling{" "}
                     <a
                       href="https://myaccount.google.com/security"
                       target="_blank"
                       rel="noreferrer"
-                      className="font-semibold text-blue-700 underline"
+                      className="font-bold text-[#4B2BFF] underline"
                     >
                       2-Step Verification
                     </a>{" "}
@@ -300,7 +303,7 @@ export default function InboxesPage() {
                       href="https://myaccount.google.com/apppasswords"
                       target="_blank"
                       rel="noreferrer"
-                      className="font-semibold text-blue-700 underline"
+                      className="font-bold text-[#4B2BFF] underline"
                     >
                       App Passwords
                     </a>{" "}
@@ -314,7 +317,7 @@ export default function InboxesPage() {
           <form onSubmit={handleConnect} className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
               <div className="md:col-span-4 space-y-1.5">
-                <label className="text-xs font-medium text-slate-700">Email Address</label>
+                <label className="text-xs font-bold text-[#14121B]">Email Address</label>
                 <Input
                   type="email"
                   required
@@ -325,7 +328,7 @@ export default function InboxesPage() {
               </div>
 
               <div className="md:col-span-4 space-y-1.5">
-                <label className="text-xs font-medium text-slate-700">
+                <label className="text-xs font-bold text-[#14121B]">
                   {selectedProvider === "google" ? "16-Char Gmail App Password" : "SMTP / App Password"}
                 </label>
                 <Input
@@ -338,7 +341,7 @@ export default function InboxesPage() {
               </div>
 
               <div className="md:col-span-4 space-y-1.5">
-                <label className="text-xs font-medium text-slate-700">Your Name (Optional)</label>
+                <label className="text-xs font-bold text-[#14121B]">Your Name (Optional)</label>
                 <Input
                   placeholder="Harsh Patel"
                   value={senderName}
@@ -347,44 +350,44 @@ export default function InboxesPage() {
               </div>
             </div>
 
-            <details className="rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-2.5">
-              <summary className="cursor-pointer text-xs font-medium text-slate-700">
+            <details className="rounded-xl border-2 border-[#14121B]/15 bg-[#FAF7F0] px-4 py-2.5">
+              <summary className="cursor-pointer text-xs font-bold text-[#14121B]">
                 Advanced SMTP / IMAP &amp; Sending Limits (auto-filled for {PROVIDER_PRESETS[selectedProvider]?.label || "provider"})
               </summary>
               <div className="mt-3 grid grid-cols-1 md:grid-cols-12 gap-3 pb-1">
                 <div className="md:col-span-4 space-y-1">
-                  <label className="text-xs font-medium text-slate-700">SMTP Host</label>
+                  <label className="text-xs font-bold text-[#4D4A5E]">SMTP Host</label>
                   <Input required value={smtpHost} onChange={(e) => setSmtpHost(e.target.value)} />
                 </div>
                 <div className="md:col-span-2 space-y-1">
-                  <label className="text-xs font-medium text-slate-700">SMTP Port</label>
+                  <label className="text-xs font-bold text-[#4D4A5E]">SMTP Port</label>
                   <Input type="number" required value={smtpPort} onChange={(e) => setSmtpPort(Number(e.target.value))} />
                 </div>
                 <div className="md:col-span-4 space-y-1">
-                  <label className="text-xs font-medium text-slate-700">IMAP Host</label>
+                  <label className="text-xs font-bold text-[#4D4A5E]">IMAP Host</label>
                   <Input required value={imapHost} onChange={(e) => setImapHost(e.target.value)} />
                 </div>
                 <div className="md:col-span-2 space-y-1">
-                  <label className="text-xs font-medium text-slate-700">IMAP Port</label>
+                  <label className="text-xs font-bold text-[#4D4A5E]">IMAP Port</label>
                   <Input type="number" required value={imapPort} onChange={(e) => setImapPort(Number(e.target.value))} />
                 </div>
                 <div className="md:col-span-4 space-y-1">
-                  <label className="text-xs font-medium text-slate-700">Daily Send Limit</label>
+                  <label className="text-xs font-bold text-[#4D4A5E]">Daily Send Limit</label>
                   <Input type="number" min={1} max={200} value={dailyLimit} onChange={(e) => setDailyLimit(Number(e.target.value))} />
                 </div>
                 <div className="md:col-span-4 space-y-1">
-                  <label className="text-xs font-medium text-slate-700">Gap Between Emails (sec)</label>
+                  <label className="text-xs font-bold text-[#4D4A5E]">Gap Between Emails (sec)</label>
                   <Input type="number" min={30} max={3600} value={minGapSeconds} onChange={(e) => setMinGapSeconds(Number(e.target.value))} />
                 </div>
                 <div className="md:col-span-4 space-y-1">
-                  <label className="text-xs font-medium text-slate-700">DKIM Selector</label>
+                  <label className="text-xs font-bold text-[#4D4A5E]">DKIM Selector</label>
                   <Input value={dkimSelector} onChange={(e) => setDkimSelector(e.target.value)} />
                 </div>
               </div>
             </details>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+              <label className="flex items-center gap-2 text-xs font-bold text-[#4D4A5E] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={verifyConn}
@@ -403,10 +406,10 @@ export default function InboxesPage() {
       {/* Connected Inboxes List */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {loading ? (
-          <p className="text-sm text-slate-500">Loading connected inboxes...</p>
+          <p className="text-sm font-medium text-[#4D4A5E]">Loading connected inboxes...</p>
         ) : inboxes.length === 0 ? (
           <Card className="lg:col-span-2">
-            <CardContent className="p-8 text-center text-sm text-slate-500">
+            <CardContent className="p-8 text-center text-sm font-medium text-[#4D4A5E]">
               No subdomain inboxes connected yet. Add one above to run SPF/DKIM/DMARC verification.
             </CardContent>
           </Card>
@@ -417,12 +420,12 @@ export default function InboxesPage() {
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <Inbox className="h-4 w-4 text-blue-600 shrink-0" />
-                      <h3 className="truncate font-mono text-sm font-semibold text-slate-900">
+                      <Inbox className="h-4 w-4 text-[#4B2BFF] shrink-0" />
+                      <h3 className="truncate font-mono text-sm font-bold text-[#14121B]">
                         {box.email}
                       </h3>
                     </div>
-                    <p className="mt-0.5 text-xs text-slate-500">
+                    <p className="mt-0.5 text-xs font-medium text-[#4D4A5E]">
                       {box.sender_name} &middot; {box.smtp_host}:{box.smtp_port}
                     </p>
                   </div>
@@ -439,29 +442,29 @@ export default function InboxesPage() {
                 </div>
 
                 {box.dns_status?.details && (
-                  <details className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 text-xs text-slate-600">
-                    <summary className="cursor-pointer font-semibold text-slate-800">
+                  <details className="rounded-xl border-2 border-[#14121B]/15 bg-[#FAF7F0] p-3 text-xs text-[#4D4A5E]">
+                    <summary className="cursor-pointer font-bold text-[#14121B]">
                       Inspect DNS Records &amp; Fix Guidance
                     </summary>
-                    <div className="mt-2.5 space-y-2 border-t border-slate-200 pt-2">
+                    <div className="mt-2.5 space-y-2 border-t border-[#14121B]/15 pt-2">
                       <div>
-                        <span className="font-mono font-semibold text-slate-700">SPF:</span>{" "}
+                        <span className="font-mono font-bold text-[#14121B]">SPF:</span>{" "}
                         {box.dns_status.details.spf?.note}
                         {box.dns_status.details.spf?.record && (
-                          <p className="mt-0.5 font-mono text-[11px] text-slate-500 break-all">
+                          <p className="mt-0.5 font-mono text-[11px] text-[#635F75] break-all">
                             {box.dns_status.details.spf.record}
                           </p>
                         )}
                       </div>
                       <div>
-                        <span className="font-mono font-semibold text-slate-700">DKIM:</span>{" "}
+                        <span className="font-mono font-bold text-[#14121B]">DKIM:</span>{" "}
                         {box.dns_status.details.dkim?.note}
                       </div>
                       <div>
-                        <span className="font-mono font-semibold text-slate-700">DMARC:</span>{" "}
+                        <span className="font-mono font-bold text-[#14121B]">DMARC:</span>{" "}
                         {box.dns_status.details.dmarc?.note}
                         {box.dns_status.details.dmarc?.record && (
-                          <p className="mt-0.5 font-mono text-[11px] text-slate-500 break-all">
+                          <p className="mt-0.5 font-mono text-[11px] text-[#635F75] break-all">
                             {box.dns_status.details.dmarc.record}
                           </p>
                         )}
@@ -472,22 +475,22 @@ export default function InboxesPage() {
 
                 {/* Daily Send Bar */}
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs text-slate-600">
+                  <div className="flex items-center justify-between text-xs font-medium text-[#4D4A5E]">
                     <span>Daily Send Quota</span>
-                    <span className="font-mono font-semibold">
+                    <span className="font-mono font-bold text-[#14121B] tabular-nums">
                       {box.sent_today} / {box.daily_limit} &middot; Bounce {box.bounce_rate_pct}%
                     </span>
                   </div>
-                  <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
+                  <div className="h-2.5 w-full rounded-full border border-[#14121B] bg-[#FAF7F0] overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-blue-600"
+                      className="h-full rounded-full bg-[#4B2BFF]"
                       style={{ width: `${Math.min((box.sent_today / Math.max(box.daily_limit, 1)) * 100, 100)}%` }}
                     />
                   </div>
                 </div>
 
                 {/* Live Test Send */}
-                <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-slate-100">
+                <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t-2 border-[#14121B]/10">
                   <Input
                     type="email"
                     placeholder="Send test email to verify SMTP delivery..."
@@ -514,7 +517,7 @@ export default function InboxesPage() {
                 </div>
 
                 {/* Actions */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t-2 border-[#14121B]/10">
                   <div className="flex flex-wrap gap-2">
                     <Button size="sm" variant="outline" onClick={() => handleCheckDns(box.id)}>
                       <RefreshCw className="h-3.5 w-3.5" /> Re-Check DNS
@@ -538,7 +541,7 @@ export default function InboxesPage() {
                     <button
                       type="button"
                       onClick={() => handleDelete(box.id)}
-                      className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                      className="rounded-lg p-1.5 text-[#635F75] hover:bg-[#FFF0F3] hover:text-[#BE123C] cursor-pointer"
                       aria-label="Delete inbox"
                     >
                       <Trash2 className="h-4 w-4" />

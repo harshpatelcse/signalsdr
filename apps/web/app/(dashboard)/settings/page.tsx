@@ -99,22 +99,22 @@ export default function SettingsPage() {
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+        <h1 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight text-[#14121B]">
           Settings, BYOK Vault &amp; Global Suppression
         </h1>
-        <p className="mt-1 text-sm text-slate-600">
+        <p className="mt-1 text-sm font-medium text-[#4D4A5E]">
           Bring your own encrypted LLM/Lead API keys, inspect multi-provider circuit breakers, and enforce workspace-wide opt-outs.
         </p>
       </div>
 
       {feedback && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 flex items-center gap-2">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+        <div className="rounded-xl border-2 border-[#14121B] bg-[#E2FCEF] px-4 py-3 text-sm font-bold text-[#055C42] shadow-[3px_3px_0px_#14121B] flex items-center gap-2">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-[#055C42]" />
           <span>{feedback}</span>
         </div>
       )}
       {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div className="rounded-xl border-2 border-[#BE123C] bg-[#FFF0F3] px-4 py-3 text-sm font-bold text-[#9F1239]">
           {error}
         </div>
       )}
@@ -124,7 +124,9 @@ export default function SettingsPage() {
         <Card className="lg:col-span-7">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <KeyRound className="h-4 w-4 text-blue-600" />
+              <span className="inline-flex rounded-lg border-2 border-[#14121B] bg-[#FFD22B] p-1.5 text-[#14121B]">
+                <KeyRound className="h-4 w-4" strokeWidth={2} />
+              </span>
               BYOK Encrypted Key Vault (AES-256-GCM)
             </CardTitle>
             <CardDescription>
@@ -138,9 +140,9 @@ export default function SettingsPage() {
                 return (
                   <div key={field.key} className="space-y-1">
                     <div className="flex items-center justify-between">
-                      <label className="text-xs font-medium text-slate-700">{field.label}</label>
+                      <label className="text-xs font-bold text-[#14121B]">{field.label}</label>
                       {masked && (
-                        <span className="font-mono text-[11px] text-emerald-600">
+                        <span className="font-mono text-[11px] font-bold text-[#055C42]">
                           Saved: {masked}
                         </span>
                       )}
@@ -178,18 +180,18 @@ export default function SettingsPage() {
             </CardHeader>
             <CardContent className="space-y-2.5">
               {(overview?.llm_health || []).length === 0 ? (
-                <p className="text-xs text-slate-500">
+                <p className="text-xs font-medium text-[#4D4A5E]">
                   No LLM API keys configured yet. Add a free Gemini, Groq, or OpenRouter key to activate the waterfall.
                 </p>
               ) : (
                 (overview?.llm_health || []).map((p: any) => (
                   <div
                     key={p.provider_id}
-                    className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                    className="flex items-center justify-between rounded-xl border-2 border-[#14121B]/15 bg-[#FAF7F0] px-3 py-2 text-xs"
                   >
                     <div>
-                      <p className="font-semibold text-slate-900">{p.label}</p>
-                      <p className="font-mono text-[11px] text-slate-500">{p.model}</p>
+                      <p className="font-bold text-[#14121B]">{p.label}</p>
+                      <p className="font-mono text-[11px] text-[#4D4A5E]">{p.model}</p>
                     </div>
                     <Badge variant={p.status === "HEALTHY" ? "emerald" : "rose"}>
                       {p.status}
@@ -203,7 +205,9 @@ export default function SettingsPage() {
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
-                <Ban className="h-4 w-4 text-red-500" />
+                <span className="inline-flex rounded-lg border-2 border-[#14121B] bg-[#FFF0F3] p-1.5 text-[#BE123C]">
+                  <Ban className="h-4 w-4" strokeWidth={2} />
+                </span>
                 Global Suppression List
               </CardTitle>
               <CardDescription>
@@ -223,20 +227,20 @@ export default function SettingsPage() {
                 </Button>
               </form>
 
-              <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 border-t border-slate-100">
+              <div className="max-h-64 overflow-y-auto divide-y divide-[#14121B]/10 border-t-2 border-[#14121B]/10">
                 {(overview?.suppression_list || []).length === 0 ? (
-                  <p className="py-4 text-xs text-slate-500">No suppressed emails or domains.</p>
+                  <p className="py-4 text-xs font-medium text-[#4D4A5E]">No suppressed emails or domains.</p>
                 ) : (
                   (overview?.suppression_list || []).map((item: any) => (
                     <div key={item.id} className="flex items-center justify-between py-2 text-xs">
                       <div className="min-w-0">
-                        <p className="truncate font-mono text-slate-800">{item.email_or_domain}</p>
-                        <p className="text-[11px] text-slate-400">{item.reason}</p>
+                        <p className="truncate font-mono font-bold text-[#14121B]">{item.email_or_domain}</p>
+                        <p className="text-[11px] text-[#635F75]">{item.reason}</p>
                       </div>
                       <button
                         type="button"
                         onClick={() => handleDeleteSuppression(item.id)}
-                        className="rounded p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                        className="rounded-lg p-1 text-[#635F75] hover:bg-[#FFF0F3] hover:text-[#BE123C] cursor-pointer"
                         aria-label="Remove suppression entry"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
