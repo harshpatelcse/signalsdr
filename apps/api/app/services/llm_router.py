@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 from dataclasses import dataclass
@@ -11,6 +12,8 @@ os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 
 import httpx
 import litellm
+
+logger = logging.getLogger("signalsdr.llm")
 
 from app.core.config import get_settings
 from app.core.redis_client import (
@@ -47,8 +50,9 @@ DEFAULT_PROVIDER_ORDER = [
     "byok_gemini",
     "openrouter_stealth",
     "openrouter_free",
-    "openrouter_nemotron_free",
-    "openrouter_gemma_free",
+    "openrouter_nemotron_super",
+    "openrouter_nemotron_nano",
+    "openrouter_nemotron_lightning",
     "groq_free",
     "groq_qwen_free",
     "cloudflare_free",
@@ -61,9 +65,8 @@ def _extract_json_block(raw: str) -> Any:
     if fence_match:
         cleaned = fence_match.group(1).strip()
     try:
-        return json.loads(cleaned)
+        return json.loads(cleaned, strict=False)
     except json.JSONDecodeError:
-        # Attempt to locate outermost JSON object or array
         obj_start = cleaned.find("{")
         arr_start = cleaned.find("[")
         starts = [i for i in (obj_start, arr_start) if i != -1]
@@ -72,7 +75,7 @@ def _extract_json_block(raw: str) -> Any:
         start = min(starts)
         end = max(cleaned.rfind("}"), cleaned.rfind("]"))
         if end > start:
-            return json.loads(cleaned[start : end + 1])
+            return json.loads(cleaned[start : end + 1], strict=False)
         raise
 
 
@@ -159,18 +162,27 @@ def build_candidates(byok_keys: Optional[Dict[str, str]] = None) -> List[Provide
         )
         candidates.append(
             ProviderCandidate(
-                provider_id="openrouter_nemotron_free",
-                label="OpenRouter Nemotron 550B (:free)",
-                model="openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+                provider_id="openrouter_nemotron_super",
+                label="OpenRouter Nemotron 3.5 Super (:free)",
+                model="openrouter/nvidia/nemotron-3.5-super-vl:free",
                 api_key=settings.OPENROUTER_API_KEY,
                 rpm_limit=18,
             )
         )
         candidates.append(
             ProviderCandidate(
-                provider_id="openrouter_gemma_free",
-                label="OpenRouter Gemma 4 31B (:free)",
-                model="openrouter/google/gemma-4-31b-it:free",
+                provider_id="openrouter_nemotron_nano",
+                label="OpenRouter Nemotron 30B (:free)",
+                model="openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+                api_key=settings.OPENROUTER_API_KEY,
+                rpm_limit=18,
+            )
+        )
+        candidates.append(
+            ProviderCandidate(
+                provider_id="openrouter_nemotron_lightning",
+                label="OpenRouter Nemotron Lightning (:free)",
+                model="openrouter/nvidia/nemotron-3.5-lightning:free",
                 api_key=settings.OPENROUTER_API_KEY,
                 rpm_limit=18,
             )
@@ -234,6 +246,47 @@ async def _call_cloudflare_ai(
         return result.get("response") or result.get("text") or ""
 
 
+async def _call_openrouter_direct(
+    candidate: ProviderCandidate,
+    messages: List[Dict[str, str]],
+    temperature: float,
+    max_tokens: int,
+) -> str:
+    settings = get_settings()
+    model_id = candidate.model[len("openrouter/") :] if candidate.model.startswith("openrouter/") else candidate.model
+    headers = {
+        "Authorization": f"Bearer {candidate.api_key}",
+        "HTTP-Referer": settings.FRONTEND_URL or "https://signalsdr.vercel.app",
+        "X-Title": "SignalSDR",
+    }
+    payload: Dict[str, Any] = {
+        "model": model_id,
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max(max_tokens, 4096),
+    }
+    if not model_id.startswith("stealth/"):
+        # Prevent free reasoning models from exhausting max_tokens before emitting JSON
+        payload["reasoning"] = {"effort": "low"}
+
+    async with httpx.AsyncClient(timeout=25.0) as client:
+        resp = await client.post("https://openrouter.ai/api/v1/chat/completions", headers=headers, json=payload)
+        if resp.status_code in (429, 500, 502, 503, 504):
+            raise RuntimeError(f"OpenRouter HTTP {resp.status_code}: {resp.text[:200]}")
+        resp.raise_for_status()
+        data = resp.json()
+        if data.get("error"):
+            err = data["error"]
+            code = err.get("code")
+            msg = err.get("message") or str(err)
+            raise RuntimeError(f"OpenRouter error {code}: {msg[:200]}")
+        choices = data.get("choices") or []
+        content = ((choices[0].get("message") or {}).get("content") or "").strip() if choices else ""
+        if not content:
+            raise ValueError(f"{candidate.provider_id} returned empty completion content")
+        return content
+
+
 async def _call_single_provider(
     candidate: ProviderCandidate,
     messages: List[Dict[str, str]],
@@ -244,13 +297,17 @@ async def _call_single_provider(
     if candidate.provider_id == "cloudflare_free":
         return await _call_cloudflare_ai(candidate, messages, temperature, max_tokens)
 
+    if candidate.model.startswith("openrouter/"):
+        return await _call_openrouter_direct(candidate, messages, temperature, max_tokens)
+
     kwargs: Dict[str, Any] = {
         "model": candidate.model,
         "messages": messages,
         "api_key": candidate.api_key,
         "temperature": temperature,
         "max_tokens": max_tokens,
-        "timeout": 45,
+        "timeout": 20,
+        "num_retries": 0,
     }
     if response_format and (
         candidate.model.startswith("openai/") or candidate.model.startswith("gemini/")
@@ -258,7 +315,10 @@ async def _call_single_provider(
         kwargs["response_format"] = response_format
 
     response = await litellm.acompletion(**kwargs)
-    return response.choices[0].message.content or ""
+    content = (response.choices[0].message.content or "").strip()
+    if not content:
+        raise ValueError(f"{candidate.provider_id} returned empty completion content")
+    return content
 
 
 def _is_retryable_provider_error(exc: Exception) -> bool:
@@ -276,16 +336,17 @@ async def complete_text(
     temperature: float = 0.4,
     max_tokens: int = 1600,
     json_mode: bool = False,
+    require_json: bool = False,
     respect_token_bucket: bool = True,
 ) -> Dict[str, Any]:
     """
     Executes an LLM call across the configured BYOK + free-tier waterfall
-    with Redis-backed circuit breakers (60s open on 429/5xx).
+    with Redis-backed circuit breakers (60s open on 429/5xx) and JSON validation fallback.
     """
     candidates = build_candidates(byok_keys)
     if not candidates:
         raise AllProvidersExhaustedError(
-            "No LLM API keys configured. Add a free Gemini/Groq/OpenRouter key in .env or workspace BYOK Settings."
+            "No LLM API keys configured. Add a free OpenRouter/Groq key in .env or workspace BYOK Settings."
         )
 
     errors: List[str] = []
@@ -316,17 +377,30 @@ async def complete_text(
                 max_tokens=max_tokens,
                 response_format=resp_fmt,
             )
+            parsed_json: Any = None
+            if require_json:
+                parsed_json = _extract_json_block(content)
+
             try:
                 await close_circuit(candidate.provider_id)
             except RuntimeError:
                 pass
             return {
                 "content": content,
+                "parsed": parsed_json,
                 "provider_id": candidate.provider_id,
                 "model": candidate.model,
             }
+        except (json.JSONDecodeError, ValueError) as exc:
+            # Empty or malformed JSON output from this model: try next candidate without tripping 60s CB
+            msg = f"{candidate.provider_id}: {type(exc).__name__}: {str(exc)[:140]}"
+            logger.warning("LLM JSON fallback -> %s", msg)
+            errors.append(msg)
+            await asyncio.sleep(0.05)
+            continue
         except Exception as exc:
             err_msg = f"{candidate.provider_id}: {type(exc).__name__}: {str(exc)[:180]}"
+            logger.warning("LLM provider fallback -> %s", err_msg)
             errors.append(err_msg)
             if _is_retryable_provider_error(exc):
                 try:
@@ -344,7 +418,7 @@ async def complete_json(
     user_prompt: str,
     byok_keys: Optional[Dict[str, str]] = None,
     temperature: float = 0.2,
-    max_tokens: int = 2000,
+    max_tokens: int = 3500,
 ) -> Dict[str, Any]:
     messages = [
         {"role": "system", "content": system_prompt + "\nReturn valid JSON only. No markdown commentary."},
@@ -354,12 +428,12 @@ async def complete_json(
         messages=messages,
         byok_keys=byok_keys,
         temperature=temperature,
-        max_tokens=max_tokens,
+        max_tokens=max(max_tokens, 3000),
         json_mode=True,
+        require_json=True,
     )
-    parsed = _extract_json_block(res["content"])
     return {
-        "data": parsed,
+        "data": res["parsed"],
         "provider_id": res["provider_id"],
         "model": res["model"],
     }
@@ -438,7 +512,7 @@ Analyze this business context and output JSON with this exact schema:
     "social_proof": ["string"],
     "differentiators": ["string"]
   }},
-  "detected_gaps": ["Target Industry", ...],
+  "detected_gaps": ["Target Industry"],
   "cross_questions": [
     {{
       "id": "q1",
@@ -452,12 +526,12 @@ Analyze this business context and output JSON with this exact schema:
 }}
 
 RAW USER PITCH:
-{(raw_text or '')[:4000]}
+{(raw_text or '')[:2500]}
 
 EXTRACTED WEBSITE / DOCUMENT MARKDOWN:
-{extracted_markdown[:12000]}
+{extracted_markdown[:5000]}
 """
-    result = await complete_json(system, user, byok_keys=byok_keys, temperature=0.25, max_tokens=2200)
+    result = await complete_json(system, user, byok_keys=byok_keys, temperature=0.25, max_tokens=4096)
     data = result["data"]
     questions = data.get("cross_questions") or []
     # Enforce 4-7 targeted questions bound

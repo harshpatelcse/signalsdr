@@ -3,8 +3,9 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.core.config import get_settings
 from app.core.database import apply_migrations_if_needed, close_db_pool, get_pool, init_db_pool
@@ -66,6 +67,13 @@ def create_app() -> FastAPI:
     app.include_router(replies.router, prefix=cfg.API_V1_PREFIX)
     app.include_router(settings_router.router, prefix=cfg.API_V1_PREFIX)
     app.include_router(webhooks.router, prefix=cfg.API_V1_PREFIX)
+
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception):
+        return JSONResponse(
+            status_code=500,
+            content={"detail": f"Internal error ({type(exc).__name__}): {str(exc)[:200]}"},
+        )
 
     @app.get("/health", tags=["Health"])
     async def health():

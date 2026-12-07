@@ -17,7 +17,7 @@ from app.core.crypto import CredentialVault, mask_secret
 from app.core.security import create_unsubscribe_token, decode_unsubscribe_token, hash_password, verify_password
 from app.services.dns_checker import check_domain_dns_health
 from app.services.lead_discovery import parse_csv_leads
-from app.services.llm_router import complete_text, detect_spam_triggers
+from app.services.llm_router import complete_json, complete_text, detect_spam_triggers
 from app.services.mailer import classify_incoming_message, extract_bounced_recipient
 from app.services.scraper import parse_uploaded_document
 from app.services.verifier import verify_email_address
@@ -133,30 +133,21 @@ async def test_email_verifier_blocks_syntax_and_disposable():
 async def test_llm_circuit_breaker_falls_back_on_429(monkeypatch):
     from app.core.config import get_settings
 
-    monkeypatch.setenv("GROQ_API_KEY", "fake_groq_key")
     monkeypatch.setenv("OPENROUTER_API_KEY", "fake_openrouter_key")
     get_settings.cache_clear()
 
     class Fake429(Exception):
         status_code = 429
 
-    class FakeChoice:
-        def __init__(self, text: str):
-            self.message = type("Msg", (), {"content": text})()
-
-    class FakeResp:
-        def __init__(self, text: str):
-            self.choices = [FakeChoice(text)]
-
     calls = []
 
-    async def fake_acompletion(**kwargs):
-        calls.append(kwargs["model"])
-        if kwargs["model"] == "openrouter/stealth/tinsel-alpha":
+    async def fake_openrouter(candidate, messages, temperature, max_tokens):
+        calls.append(candidate.model)
+        if candidate.model == "openrouter/stealth/tinsel-alpha":
             raise Fake429("429 Too Many Requests")
-        return FakeResp("Fallback OpenRouter Auto succeeded")
+        return "Fallback OpenRouter Auto succeeded"
 
-    with patch("app.services.llm_router.litellm.acompletion", side_effect=fake_acompletion):
+    with patch("app.services.llm_router._call_openrouter_direct", side_effect=fake_openrouter):
         res = await complete_text(
             messages=[{"role": "user", "content": "Hello"}],
             respect_token_bucket=False,
@@ -164,6 +155,28 @@ async def test_llm_circuit_breaker_falls_back_on_429(monkeypatch):
     assert res["provider_id"] == "openrouter_free"
     assert res["content"] == "Fallback OpenRouter Auto succeeded"
     assert len(calls) == 2
+    get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_complete_json_falls_back_on_empty_or_invalid_json(monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "fake_openrouter_key")
+    get_settings.cache_clear()
+
+    responses = iter(["", "not valid json at all", '{"ok": true, "items": [1]}'])
+
+    async def fake_openrouter(candidate, messages, temperature, max_tokens):
+        val = next(responses)
+        if not val:
+            raise ValueError("empty content")
+        return val
+
+    with patch("app.services.llm_router._call_openrouter_direct", side_effect=fake_openrouter):
+        res = await complete_json("sys", "usr")
+    assert res["data"] == {"ok": True, "items": [1]}
+    assert res["provider_id"] == "openrouter_nemotron_super"
     get_settings.cache_clear()
 
 
