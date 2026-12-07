@@ -36,6 +36,16 @@ GOOGLE_OAUTH_SCOPES = " ".join(
 router = APIRouter(prefix="/inboxes", tags=["Subdomain Inboxes & DNS"])
 
 
+@router.get("/public/dns-check")
+async def public_dns_check(domain: str, selector: str = "default"):
+    """Live SPF / DKIM / DMARC / MX lookup for the public interactive DNS checker."""
+    clean = domain.strip().lower()
+    clean = clean.replace("https://", "").replace("http://", "").split("/")[0].lstrip("www.")
+    if not clean or "." not in clean or len(clean) > 253 or " " in clean:
+        raise HTTPException(status_code=400, detail="Enter a valid domain like tryacme.com")
+    return await check_domain_dns_health(clean, dkim_selector=(selector.strip() or "default"))
+
+
 class ConnectInboxRequest(BaseModel):
     email: EmailStr
     sender_name: Optional[str] = Field(default=None, max_length=120)

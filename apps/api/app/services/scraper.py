@@ -34,7 +34,36 @@ def normalize_url(url: str) -> str:
     return raw
 
 
+def _detect_buying_signals(html: str) -> Dict[str, Any]:
+    lowered = html[:120_000].lower()
+    tech_checks = [
+        ("Stripe", ("js.stripe.com", "stripe.com")),
+        ("Intercom", ("widget.intercom.io", "intercomcdn")),
+        ("HubSpot", ("hs-scripts.com", "hubspot")),
+        ("Segment", ("cdn.segment.com", "analytics.js")),
+        ("PostHog", ("app.posthog.com", "us.i.posthog.com", "posthog")),
+        ("Zendesk", ("static.zdassets.com", "zendesk")),
+        ("Calendly", ("assets.calendly.com", "calendly.com")),
+        ("Mixpanel", ("cdn.mxpnl.com", "mixpanel")),
+        ("Shopify", ("cdn.shopify.com", "myshopify.com")),
+        ("Next.js", ("_next/static", "__next")),
+    ]
+    tech_stack = [name for name, needles in tech_checks if any(n in lowered for n in needles)]
+    signals: List[str] = []
+    if tech_stack:
+        signals.append(f"Runs {', '.join(tech_stack[:4])}")
+    if any(k in lowered for k in ("/careers", "we're hiring", "we are hiring", "open positions")):
+        signals.append("Actively hiring")
+    if any(k in lowered for k in ("book a demo", "request a demo", "schedule a demo")):
+        signals.append("Demo-led sales motion")
+    return {
+        "tech_stack": tech_stack[:6],
+        "signals_summary": "; ".join(signals),
+    }
+
+
 def _html_to_clean_markdown(html: str, base_url: str = "") -> Tuple[str, Dict[str, Any]]:
+    signals = _detect_buying_signals(html)
     soup = BeautifulSoup(html, "html.parser")
     title = (soup.title.string or "").strip() if soup.title and soup.title.string else ""
     meta_desc = ""
@@ -82,6 +111,8 @@ def _html_to_clean_markdown(html: str, base_url: str = "") -> Tuple[str, Dict[st
         "meta_description": meta_desc,
         "headline": h1_text or title,
         "discovered_links": discovered_links[:4],
+        "tech_stack": signals["tech_stack"],
+        "signals_summary": signals["signals_summary"],
     }
     return md, meta
 
@@ -201,6 +232,8 @@ async def micro_enrich_company_website(url_or_domain: str) -> Dict[str, Any]:
         "headline": meta.get("headline", ""),
         "meta_description": meta.get("meta_description", ""),
         "company_summary": meta.get("meta_description") or snippet or meta.get("headline", ""),
+        "tech_stack": meta.get("tech_stack") or [],
+        "signals_summary": meta.get("signals_summary") or "",
     }
 
 

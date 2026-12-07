@@ -382,6 +382,28 @@ async def test_verify_smtp_only_relay_skips_imap():
     assert "send-only relay" in msg
 
 
+def test_scraper_detects_buying_signals_and_tech_stack():
+    from app.services.scraper import _html_to_clean_markdown
+
+    html = """
+    <html>
+      <head><title>AcmeFlow</title><script src="https://js.stripe.com/v3/"></script></head>
+      <body>
+        <h1>Automate billing workflows</h1>
+        <a href="/careers">We are hiring engineers</a>
+        <a href="/demo">Book a Demo</a>
+        <script src="https://us.i.posthog.com/static/array.js"></script>
+      </body>
+    </html>
+    """
+    md, meta = _html_to_clean_markdown(html, base_url="https://acmeflow.io")
+    assert "Automate billing workflows" in md
+    assert "Stripe" in meta["tech_stack"]
+    assert "PostHog" in meta["tech_stack"]
+    assert "Actively hiring" in meta["signals_summary"]
+    assert "Demo-led sales motion" in meta["signals_summary"]
+
+
 @pytest.mark.asyncio
 async def test_generate_personalized_sequence_handles_string_enrichment(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-key")

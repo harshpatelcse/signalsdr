@@ -2,11 +2,12 @@
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, CheckCircle2, ShieldCheck } from "lucide-react";
+import { ArrowRight, CheckCircle2, Loader2, RefreshCw, ShieldCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CopySnippet } from "@/components/marketing/copy-snippet";
+import { API_BASE } from "@/lib/api";
 
 const RELAY_PRESETS: Record<
   string,
@@ -72,6 +73,26 @@ export function DnsCheckerBuilder() {
   const [presetKey, setPresetKey] = useState("brevo");
   const [selector, setSelector] = useState("mail");
   const [dmarcPolicy, setDmarcPolicy] = useState<"quarantine" | "reject">("quarantine");
+  const [liveChecking, setLiveChecking] = useState(false);
+  const [liveReport, setLiveReport] = useState<any | null>(null);
+  const [liveError, setLiveError] = useState("");
+
+  async function runLiveDnsCheck() {
+    setLiveChecking(true);
+    setLiveError("");
+    try {
+      const resp = await fetch(
+        `${API_BASE}/api/v1/inboxes/public/dns-check?domain=${encodeURIComponent(cleanDomain)}&selector=${encodeURIComponent(cleanSelector)}`
+      );
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || "DNS lookup failed");
+      setLiveReport(data);
+    } catch (err: any) {
+      setLiveError(err.message || "Could not run live DNS lookup.");
+    } finally {
+      setLiveChecking(false);
+    }
+  }
 
   const preset = RELAY_PRESETS[presetKey];
   const cleanDomain = domain.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "") || "tryacme.com";
@@ -112,12 +133,18 @@ export function DnsCheckerBuilder() {
                 Preview &amp; Generate Passing Subdomain DNS Records
               </h2>
             </div>
-            <Button asChild>
-              <Link href="/inboxes">
-                Run Live Check in Workspace
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" onClick={runLiveDnsCheck} disabled={liveChecking}>
+                {liveChecking ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+                Run Live DNS Check
+              </Button>
+              <Button asChild>
+                <Link href="/inboxes">
+                  Open Workspace
+                  <ArrowRight className="h-4 w-4" />
+                </Link>
+              </Button>
+            </div>
           </div>
 
           <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -197,26 +224,54 @@ export function DnsCheckerBuilder() {
                 content={generatedZone}
               />
 
+              {liveError && (
+                <div className="rounded-xl border-2 border-[#BE123C] bg-[#FFF0F3] px-3 py-2 text-xs font-bold text-[#9F1239]">
+                  {liveError}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {[
-                  { label: "SPF Check", status: "PASS", desc: "Single v=spf1 with ~all/-all" },
-                  { label: "DKIM Check", status: "PASS", desc: `Selector '${cleanSelector}' TXT` },
-                  { label: "DMARC Check", status: "PASS", desc: `Enforced p=${dmarcPolicy}` },
-                ].map((badge) => (
-                  <div
-                    key={badge.label}
-                    className="rounded-2xl border-2 border-[#14121B] bg-[#E2FCEF] p-3.5 text-xs space-y-1"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-[#14121B]">{badge.label}</span>
-                      <span className="inline-flex items-center gap-1 font-mono font-extrabold text-[#055C42]">
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        {badge.status}
-                      </span>
+                  {
+                    label: "SPF Check",
+                    status: liveReport?.spf || "TEMPLATE",
+                    desc: liveReport?.details?.spf?.note || "Single v=spf1 with ~all/-all",
+                  },
+                  {
+                    label: "DKIM Check",
+                    status: liveReport?.dkim || "TEMPLATE",
+                    desc: liveReport?.details?.dkim?.note || `Selector '${cleanSelector}' TXT`,
+                  },
+                  {
+                    label: "DMARC Check",
+                    status: liveReport?.dmarc || "TEMPLATE",
+                    desc: liveReport?.details?.dmarc?.note || `Enforced p=${dmarcPolicy}`,
+                  },
+                ].map((badge) => {
+                  const isPass = badge.status === "PASS";
+                  const isFail = badge.status === "FAIL";
+                  return (
+                    <div
+                      key={badge.label}
+                      className={`rounded-2xl border-2 border-[#14121B] p-3.5 text-xs space-y-1 ${
+                        isFail ? "bg-[#FFF0F3]" : isPass ? "bg-[#E2FCEF]" : "bg-[#FAF7F0]"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-[#14121B]">{badge.label}</span>
+                        <span
+                          className={`inline-flex items-center gap-1 font-mono font-extrabold ${
+                            isFail ? "text-[#9F1239]" : isPass ? "text-[#055C42]" : "text-[#4D4A5E]"
+                          }`}
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          {badge.status}
+                        </span>
+                      </div>
+                      <p className="text-[#4D4A5E] line-clamp-2">{badge.desc}</p>
                     </div>
-                    <p className="text-[#4D4A5E]">{badge.desc}</p>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </div>

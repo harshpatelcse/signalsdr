@@ -2,9 +2,12 @@
 
 import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { MailCheck, MessageSquareReply } from "lucide-react";
+import { Loader2, MailCheck, MessageSquareReply, Send, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { apiRequest } from "@/lib/api";
 
 export default function UnifiedRepliesPage() {
@@ -12,6 +15,12 @@ export default function UnifiedRepliesPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [filterClass, setFilterClass] = useState("");
   const [loading, setLoading] = useState(true);
+  const [replySubject, setReplySubject] = useState("");
+  const [replyBody, setReplyBody] = useState("");
+  const [draftingReply, setDraftingReply] = useState(false);
+  const [sendingReply, setSendingReply] = useState(false);
+  const [replyFeedback, setReplyFeedback] = useState("");
+  const [replyError, setReplyError] = useState("");
 
   useEffect(() => {
     const qs = filterClass ? `?classification=${filterClass}` : "";
@@ -36,6 +45,48 @@ export default function UnifiedRepliesPage() {
     setReplies((prev) =>
       prev.map((r) => (r.id === replyId ? { ...r, is_read: true, sentiment } : r))
     );
+  }
+
+  async function handleAiDraftReply(reply: any) {
+    setDraftingReply(true);
+    setReplyError("");
+    setReplyFeedback("");
+    try {
+      const res = await apiRequest<{ subject: string; body_text: string }>(
+        `/api/v1/replies/${reply.id}/ai-draft`,
+        { method: "POST" }
+      );
+      setReplySubject(res.subject);
+      setReplyBody(res.body_text);
+      setReplyFeedback("AI drafted a contextual response. Edit if needed and click Send Reply.");
+    } catch (err: any) {
+      setReplyError(err.message || "AI reply draft failed.");
+    } finally {
+      setDraftingReply(false);
+    }
+  }
+
+  async function handleSendThreadReply(reply: any) {
+    if (!replyBody.trim()) return;
+    setSendingReply(true);
+    setReplyError("");
+    setReplyFeedback("");
+    try {
+      const subj = replySubject.trim() || `Re: ${reply.subject || "Follow-up"}`;
+      const res = await apiRequest<{ to_email: string; message_id: string }>(
+        `/api/v1/replies/${reply.id}/send`,
+        {
+          method: "POST",
+          body: JSON.stringify({ subject: subj, body_text: replyBody.trim() }),
+        }
+      );
+      setReplyFeedback(`Reply sent to ${res.to_email} in-thread (${res.message_id}).`);
+      setReplyBody("");
+    } catch (err: any) {
+      setReplyError(err.message || "Failed to send reply.");
+    } finally {
+      setSendingReply(false);
+    }
   }
 
   return (
@@ -95,10 +146,16 @@ export default function UnifiedRepliesPage() {
           {/* Left Reply List */}
           <div className="lg:col-span-5 space-y-2.5">
             {replies.map((r) => (
-              <button
+                <button
                 key={r.id}
                 type="button"
-                onClick={() => setSelectedId(r.id)}
+                onClick={() => {
+                  setSelectedId(r.id);
+                  setReplySubject(r.subject?.toLowerCase().startsWith("re:") ? r.subject : `Re: ${r.subject || "Follow-up"}`);
+                  setReplyBody("");
+                  setReplyFeedback("");
+                  setReplyError("");
+                }}
                 className={`w-full text-left rounded-2xl border-2 p-4 transition-all cursor-pointer ${
                   activeReply?.id === r.id
                     ? "border-[#14121B] bg-[#FFF7D6] shadow-[4px_4px_0px_#14121B]"
@@ -203,6 +260,63 @@ export default function UnifiedRepliesPage() {
                     <p className="text-sm font-medium text-[#14121B] whitespace-pre-wrap">
                       {activeReply.body_snippet}
                     </p>
+                  </div>
+                </div>
+
+                {/* AI Reply Co-Pilot Composer */}
+                <div className="rounded-2xl border-2 border-[#14121B] bg-[#FAF7F0] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-display text-xs font-extrabold uppercase tracking-wider text-[#14121B]">
+                      AI Reply Co-Pilot
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleAiDraftReply(activeReply)}
+                      disabled={draftingReply}
+                    >
+                      {draftingReply ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5 text-[#FF4D24]" />
+                      )}
+                      AI Draft Response
+                    </Button>
+                  </div>
+                  {replyFeedback && (
+                    <p className="text-xs font-bold text-[#055C42]">{replyFeedback}</p>
+                  )}
+                  {replyError && (
+                    <p className="text-xs font-bold text-[#BE123C]">{replyError}</p>
+                  )}
+                  <Input
+                    placeholder={`Re: ${activeReply.subject || "Follow-up"}`}
+                    value={replySubject}
+                    onChange={(e) => setReplySubject(e.target.value)}
+                    className="h-9 bg-white text-xs"
+                  />
+                  <Textarea
+                    rows={3}
+                    placeholder="Click 'AI Draft Response' or write your reply..."
+                    value={replyBody}
+                    onChange={(e) => setReplyBody(e.target.value)}
+                    className="bg-white text-xs"
+                  />
+                  <div className="flex justify-end">
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => handleSendThreadReply(activeReply)}
+                      disabled={sendingReply || !replyBody.trim()}
+                    >
+                      {sendingReply ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Send className="h-3.5 w-3.5" />
+                      )}
+                      Send In-Thread Reply
+                    </Button>
                   </div>
                 </div>
               </CardContent>

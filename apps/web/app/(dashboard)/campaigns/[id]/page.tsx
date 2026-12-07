@@ -33,6 +33,8 @@ const DYNAMIC_VARIABLES = [
   "{{company_name}}",
   "{{job_title}}",
   "{{company_summary}}",
+  "{{signals}}",
+  "{{tech_stack}}",
   "{{value_prop}}",
   "{{cta}}",
   "{{pain_point}}",
@@ -63,6 +65,7 @@ export default function CampaignStudioPage() {
   const [generating, setGenerating] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [autoRunning, setAutoRunning] = useState(false);
+  const [optimizingPrompt, setOptimizingPrompt] = useState(false);
   const [processingQueue, setProcessingQueue] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
@@ -249,6 +252,27 @@ export default function CampaignStudioPage() {
     }
   }
 
+  async function handleOptimizePrompt() {
+    setOptimizingPrompt(true);
+    setError("");
+    setFeedback("");
+    try {
+      const res = await apiRequest<{ optimized_prompt: string; rationale: string }>(
+        `/api/v1/campaigns/${campaignId}/optimize-prompt`,
+        {
+          method: "POST",
+          body: JSON.stringify({ prompt_template: customPrompt }),
+        }
+      );
+      setCustomPrompt(res.optimized_prompt);
+      setFeedback(`Prompt improved by AI: ${res.rationale}`);
+    } catch (err: any) {
+      setError(err.message || "Could not optimize prompt.");
+    } finally {
+      setOptimizingPrompt(false);
+    }
+  }
+
   if (!campaign) {
     return (
       <div className="p-8 text-sm font-medium text-[#4D4A5E]">
@@ -365,10 +389,28 @@ export default function CampaignStudioPage() {
           <div className="lg:col-span-6 space-y-6">
             <Card>
               <CardHeader>
-                <CardTitle>Custom AI Prompt Studio</CardTitle>
-                <CardDescription>
-                  Click any variable pill to insert it into your custom outreach prompt.
-                </CardDescription>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <CardTitle>Custom AI Prompt Studio</CardTitle>
+                    <CardDescription>
+                      Click any variable pill to insert live lead context &amp; buying signals.
+                    </CardDescription>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={handleOptimizePrompt}
+                    disabled={optimizingPrompt}
+                  >
+                    {optimizingPrompt ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5 text-[#FF4D24]" />
+                    )}
+                    AI Improve Prompt
+                  </Button>
+                </div>
               </CardHeader>
               <CardContent className="space-y-4">
                 <div className="flex flex-wrap gap-1.5">

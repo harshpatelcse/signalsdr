@@ -168,6 +168,35 @@ export default function LeadsPage() {
     }
   }
 
+  function handleExportLeadsCsv() {
+    if (leads.length === 0) return;
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const header = "email,first_name,last_name,job_title,company_name,company_website,verification_status,sequence_status,signals,match_reason";
+    const rows = leads.map((l) =>
+      [
+        l.email,
+        l.first_name,
+        l.last_name,
+        l.job_title,
+        l.company_name,
+        l.company_website,
+        l.verification_status,
+        l.sequence_status,
+        l.enrichment_data?.signals_summary || (l.enrichment_data?.tech_stack || []).join("; "),
+        l.enrichment_data?.match_reason || "",
+      ]
+        .map(esc)
+        .join(",")
+    );
+    const blob = new Blob([[header, ...rows].join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "signalsdr_verified_leads.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   function verBadge(status: string) {
     if (status === "VALID") return <Badge variant="emerald">VALID</Badge>;
     if (status === "CATCH_ALL") return <Badge variant="amber">CATCH_ALL</Badge>;
@@ -337,6 +366,15 @@ export default function LeadsPage() {
                 <Button type="button" variant="ghost" onClick={handleDownloadSampleCsv}>
                   <Download className="h-4 w-4" />
                   Sample CSV
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleExportLeadsCsv}
+                  disabled={leads.length === 0}
+                >
+                  <Download className="h-4 w-4" />
+                  Export Leads CSV
                 </Button>
               </div>
             </form>
@@ -538,6 +576,16 @@ export default function LeadsPage() {
                     </span>
                     <p className="rounded-xl border-2 border-[#14121B]/15 bg-[#EDE9FF] p-3 leading-relaxed font-medium text-[#14121B]">
                       {selectedLead.enrichment_data.match_reason}
+                    </p>
+                  </div>
+                )}
+                {selectedLead.enrichment_data?.signals_summary && (
+                  <div className="space-y-1">
+                    <span className="font-bold uppercase tracking-wider text-[#055C42]">
+                      Buying Signals &amp; Tech Stack
+                    </span>
+                    <p className="rounded-xl border-2 border-[#14121B]/15 bg-[#E2FCEF] p-2.5 font-medium text-[#055C42]">
+                      {selectedLead.enrichment_data.signals_summary}
                     </p>
                   </div>
                 )}

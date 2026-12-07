@@ -621,12 +621,18 @@ async def generate_personalized_sequence_for_lead(
         or enrichment.get("headline")
         or f"{lead.get('company_name') or 'their team'} in B2B software"
     )
+    tech_stack = enrichment.get("tech_stack") or []
+    signals_summary = enrichment.get("signals_summary") or (
+        f"Uses {', '.join(tech_stack[:4])}" if tech_stack else ""
+    )
     variables = {
         "first_name": lead.get("first_name") or "there",
         "last_name": lead.get("last_name") or "",
         "company_name": lead.get("company_name") or "your company",
         "job_title": lead.get("job_title") or "Leader",
         "company_summary": str(company_summary)[:500],
+        "signals": str(signals_summary)[:220] or "Growing online B2B team",
+        "tech_stack": ", ".join(tech_stack[:5]) if tech_stack else "",
         "value_prop": icp_blueprint.get("value_proposition") or business_summary.get("product_summary", ""),
         "cta": icp_blueprint.get("desired_cta") or "Worth a 10-minute chat next week?",
         "pain_point": icp_blueprint.get("primary_pain_point") or "",
@@ -695,3 +701,82 @@ Return strict JSON:
                 em["subject"] = f"Re: {step1_subj}"
         em["spam_warnings"] = detect_spam_triggers(f"{em.get('subject', '')} {em.get('body_text', '')}")
     return {"emails": emails, "provider": res["provider_id"]}
+
+
+async def optimize_prompt_template(
+    prompt_template: str,
+    icp_blueprint: Dict[str, Any],
+    business_summary: Dict[str, Any],
+    byok_keys: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Rewrites a user's prompt template into a sharper, spam-free cold outreach prompt keeping {{vars}}."""
+    system = "You are a world-class B2B cold email copywriter. Output valid JSON only."
+    user = f"""
+Improve this outbound email prompt template so the resulting AI emails sound peer-to-peer, under 90 words, zero spam buzzwords, and leverage relevant personalization variables among {{first_name}}, {{company_name}}, {{job_title}}, {{company_summary}}, {{signals}}, {{value_prop}}, {{pain_point}}, {{cta}}.
+
+CURRENT PROMPT:
+{prompt_template}
+
+BUSINESS SUMMARY:
+{json.dumps(business_summary)}
+
+ICP BLUEPRINT:
+{json.dumps(icp_blueprint)}
+
+Output JSON:
+{{
+  "optimized_prompt": "string prompt template",
+  "rationale": "1 short sentence explaining improvements"
+}}
+"""
+    res = await complete_json(system, user, byok_keys=byok_keys, temperature=0.35, max_tokens=1000)
+    return {
+        "optimized_prompt": str(res["data"].get("optimized_prompt") or prompt_template).strip(),
+        "rationale": str(res["data"].get("rationale") or "Tightened structure and personalization hooks.").strip(),
+        "provider": res["provider_id"],
+    }
+
+
+async def draft_reply_to_prospect(
+    prospect_name: str,
+    company_name: str,
+    inbound_subject: str,
+    inbound_body: str,
+    outbound_thread: List[Dict[str, Any]],
+    icp_blueprint: Dict[str, Any],
+    business_summary: Dict[str, Any],
+    byok_keys: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Generates a concise, polite, ready-to-send B2B reply addressing the prospect's message."""
+    system = "You are an experienced founder/AE replying to an inbound B2B email response. Output valid JSON only."
+    user = f"""
+Draft a clear, natural plain-text reply to this prospect. Address their question or timing directly, keep it 40-85 words, zero hype, and propose a crisp next step matching the desired CTA.
+
+PROSPECT: {prospect_name} at {company_name}
+INBOUND SUBJECT: {inbound_subject}
+PROSPECT MESSAGE:
+{inbound_body[:1500]}
+
+PRIOR THREAD:
+{json.dumps(outbound_thread[-2:] if outbound_thread else [])}
+
+OUR OFFER & CTA:
+Value prop: {icp_blueprint.get('value_proposition') or business_summary.get('product_summary', '')}
+CTA: {icp_blueprint.get('desired_cta') or 'Happy to share a brief walkthrough or answer any questions.'}
+
+Output JSON:
+{{
+  "subject": "Re: ...",
+  "body_text": "plain-text reply"
+}}
+"""
+    res = await complete_json(system, user, byok_keys=byok_keys, temperature=0.35, max_tokens=1000)
+    subj = str(res["data"].get("subject") or "").strip()
+    if not subj:
+        clean_sub = inbound_subject or "Quick follow-up"
+        subj = clean_sub if clean_sub.lower().startswith("re:") else f"Re: {clean_sub}"
+    return {
+        "subject": subj,
+        "body_text": str(res["data"].get("body_text") or "").strip(),
+        "provider": res["provider_id"],
+    }

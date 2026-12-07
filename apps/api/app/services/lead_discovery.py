@@ -185,6 +185,102 @@ async def _fetch_hunter_domain_leads(api_key: str, domain: str, limit: int = 10)
         return []
 
 
+async def _discover_github_companies(query_spec: Dict[str, Any], limit: int = 5) -> List[Dict[str, Any]]:
+    """
+    Zero-key open B2B discovery via GitHub public repositories + org profiles.
+    Finds real companies with public homepages and published org contact emails.
+    """
+    keywords = " ".join((query_spec.get("keywords") or query_spec.get("industries") or ["SaaS"])[:2])
+    out: List[Dict[str, Any]] = []
+    seen_domains: Set[str] = set()
+    try:
+        async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as client:
+            resp = await client.get(
+                "https://api.github.com/search/repositories",
+                params={"q": f"{keywords} stars:>80", "sort": "stars", "per_page": min(limit + 3, 8)},
+                headers={"User-Agent": "SignalSDR/1.0", "Accept": "application/vnd.github+json"},
+            )
+            if resp.status_code != 200:
+                return []
+            items = resp.json().get("items") or []
+            for repo in items:
+                owner = repo.get("owner") or {}
+                if owner.get("type") != "Organization":
+                    continue
+                homepage = str(repo.get("homepage") or "").strip()
+                dom = urlparse(homepage).netloc.lower().lstrip("www.") if homepage.startswith("http") else ""
+                if not dom or "." not in dom or dom in seen_domains or "github.com" in dom:
+                    continue
+                seen_domains.add(dom)
+                org_email = ""
+                login = owner.get("login")
+                if login:
+                    try:
+                        org_resp = await client.get(
+                            f"https://api.github.com/orgs/{login}",
+                            headers={"User-Agent": "SignalSDR/1.0", "Accept": "application/vnd.github+json"},
+                        )
+                        if org_resp.status_code == 200:
+                            odata = org_resp.json()
+                            raw_em = str(odata.get("email") or "").strip().lower()
+                            if "@" in raw_em and not raw_em.endswith(("example.com", ".example")):
+                                org_email = raw_em
+                    except Exception:
+                        pass
+                out.append(
+                    {
+                        "company_name": str(owner.get("login") or dom.split(".")[0]).capitalize(),
+                        "domain": dom,
+                        "target_job_title": (query_spec.get("titles") or ["CTO"])[0],
+                        "match_reason": f"Open-source / B2B org found via GitHub matching '{keywords}': {str(repo.get('description') or '')[:110]}",
+                        "known_email": org_email,
+                        "from_github": True,
+                    }
+                )
+                if len(out) >= limit:
+                    break
+    except Exception:
+        return []
+    return out
+
+
+async def _discover_hn_companies(query_spec: Dict[str, Any], limit: int = 4) -> List[Dict[str, Any]]:
+    """Zero-key startup discovery via HackerNews Algolia Show-HN public search."""
+    keywords = " ".join((query_spec.get("keywords") or query_spec.get("industries") or ["B2B SaaS"])[:2])
+    out: List[Dict[str, Any]] = []
+    seen: Set[str] = set()
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            resp = await client.get(
+                "https://hn.algolia.com/api/v1/search",
+                params={"query": keywords, "tags": "show_hn", "hitsPerPage": min(limit + 3, 8)},
+            )
+            if resp.status_code != 200:
+                return []
+            for hit in resp.json().get("hits") or []:
+                url = str(hit.get("url") or "")
+                if not url.startswith("http"):
+                    continue
+                dom = urlparse(url).netloc.lower().lstrip("www.")
+                if not dom or "." not in dom or dom in seen or any(b in dom for b in ("github.com", "youtube.com", "ycombinator.com", "medium.com")):
+                    continue
+                seen.add(dom)
+                out.append(
+                    {
+                        "company_name": dom.split(".")[0].capitalize(),
+                        "domain": dom,
+                        "target_job_title": (query_spec.get("titles") or ["Founder"])[0],
+                        "match_reason": f"Matched Show-HN launch ({str(hit.get('title') or '')[:90]}) for '{keywords}'.",
+                        "from_ai": True,
+                    }
+                )
+                if len(out) >= limit:
+                    break
+    except Exception:
+        return []
+    return out
+
+
 async def _ai_discover_target_companies(
     icp_blueprint: Dict[str, Any],
     business_summary: Dict[str, Any],
@@ -268,6 +364,22 @@ async def _scrape_domain_contacts(
     match_reason = company_meta.get("match_reason") or ""
     company_name = company_meta.get("company_name") or dom.split(".")[0].capitalize()
     job_title = company_meta.get("target_job_title") or default_title
+
+    known_email = str(company_meta.get("known_email") or "").strip().lower()
+    if known_email and "@" in known_email:
+        seen_emails.add(known_email)
+        found_leads.append(
+            {
+                "email": known_email,
+                "first_name": "",
+                "last_name": "",
+                "job_title": job_title,
+                "company_name": company_name,
+                "company_website": f"https://{dom}",
+                "match_reason": match_reason,
+                "source": "github_api",
+            }
+        )
 
     if hunter_key:
         h_leads = await _fetch_hunter_domain_leads(hunter_key, dom, limit=4)
@@ -373,7 +485,10 @@ async def _open_source_web_discovery(
 
     for c in ai_companies:
         dom = c["domain"]
-        domain_meta[dom] = {**c, "from_ai": True}
+        if dom not in domain_meta:
+            domain_meta[dom] = {**c, "from_ai": True}
+        elif c.get("known_email") and not domain_meta[dom].get("known_email"):
+            domain_meta[dom]["known_email"] = c["known_email"]
 
     if len(domain_meta) < 5:
         headers = {
@@ -441,19 +556,29 @@ async def discover_leads_hybrid(
             collected.extend(apollo_leads)
             sources_used.append("apollo")
 
-    # 2. AI Problem-Solution Prospect Matching + Live Web/MX Verification
+    # 2. AI Problem-Solution Prospect Matching + Free GitHub/HN Open Search + Live Web/MX Verification
     if len(collected) < limit:
         remaining = limit - len(collected)
-        ai_companies = []
+        ai_companies: List[Dict[str, Any]] = []
         if not seed_domains:
-            ai_companies = await _ai_discover_target_companies(
+            ai_task = _ai_discover_target_companies(
                 icp_blueprint=icp_blueprint,
                 business_summary=business_summary or {},
                 byok_keys=byok,
-                count=min(remaining, 12),
+                count=min(remaining, 10),
             )
-            if ai_companies:
+            gh_task = _discover_github_companies(query_spec, limit=3)
+            hn_task = _discover_hn_companies(query_spec, limit=3)
+            ai_res, gh_res, hn_res = await asyncio.gather(ai_task, gh_task, hn_task)
+            if ai_res:
+                ai_companies.extend(ai_res)
                 sources_used.append("ai_problem_match")
+            if gh_res:
+                ai_companies.extend(gh_res)
+                sources_used.append("github_api")
+            if hn_res:
+                ai_companies.extend(hn_res)
+                sources_used.append("hackernews_algolia")
 
         web_leads = await _open_source_web_discovery(
             query_spec=query_spec,

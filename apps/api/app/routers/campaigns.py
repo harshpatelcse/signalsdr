@@ -17,6 +17,7 @@ from app.services.llm_router import (
     AllProvidersExhaustedError,
     detect_spam_triggers,
     generate_personalized_sequence_for_lead,
+    optimize_prompt_template,
 )
 from app.services.verifier import verify_email_batch
 from app.workers.q_mail_io import dispatch_due_emails
@@ -108,6 +109,10 @@ class AutopilotCampaignRequest(BaseModel):
     seed_domains: List[str] = Field(default_factory=list, max_length=25)
     lead_limit: int = Field(default=5, ge=1, le=25)
     auto_launch: bool = True
+
+
+class OptimizePromptRequest(BaseModel):
+    prompt_template: Optional[str] = Field(default=None, max_length=6000)
 
 
 def _serialize_campaign(row: Any, steps: List[Any] | None = None) -> Dict[str, Any]:
@@ -1256,3 +1261,40 @@ async def run_campaign_autopilot(
         "queue_dispatch": queue_result,
         "needs_inbox": needs_inbox,
     }
+
+
+@router.post("/{campaign_id}/optimize-prompt")
+async def ai_optimize_campaign_prompt(
+    campaign_id: str,
+    payload: OptimizePromptRequest,
+    auth: AuthContext = Depends(get_current_auth),
+):
+    """Uses OpenRouter AI + locked ICP Blueprint to sharpen the campaign's outreach prompt template."""
+    async with get_db_connection(auth.workspace_id) as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT c.custom_prompt_template, bp.icp_blueprint, bp.business_summary
+            FROM campaigns c
+            JOIN business_profiles bp ON bp.id = c.business_profile_id
+            WHERE c.id = $1::uuid AND c.workspace_id = $2::uuid
+            """,
+            campaign_id,
+            auth.workspace_id,
+        )
+        if not row:
+            raise HTTPException(status_code=404, detail="Campaign not found")
+        ws = await conn.fetchrow("SELECT byok_keys_encrypted FROM workspaces WHERE id = $1::uuid", auth.workspace_id)
+        byok = vault.decrypt_dict(ws["byok_keys_encrypted"]) if ws and ws["byok_keys_encrypted"] else {}
+
+    icp = json.loads(row["icp_blueprint"]) if isinstance(row["icp_blueprint"], str) else (row["icp_blueprint"] or {})
+    bs = json.loads(row["business_summary"]) if isinstance(row["business_summary"], str) else (row["business_summary"] or {})
+    src_prompt = (payload.prompt_template or row["custom_prompt_template"] or DEFAULT_CUSTOM_PROMPT).strip()
+    try:
+        return await optimize_prompt_template(
+            prompt_template=src_prompt,
+            icp_blueprint=icp,
+            business_summary=bs,
+            byok_keys=byok,
+        )
+    except AllProvidersExhaustedError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
