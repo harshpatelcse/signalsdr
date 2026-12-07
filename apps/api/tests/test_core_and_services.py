@@ -1,0 +1,211 @@
+from __future__ import annotations
+
+import io
+import os
+from datetime import datetime, timezone
+from unittest.mock import patch
+
+import pymupdf
+import pytest
+from docx import Document
+
+os.environ.setdefault("APP_SECRET_KEY", "test_secret_key_for_unit_tests_32bytes")
+os.environ.setdefault("CREDENTIAL_ENCRYPTION_KEY", "test_aes_key_for_unit_tests_32bytes")
+os.environ.setdefault("GEMINI_API_KEY", "fake_gemini_key")
+os.environ.setdefault("GROQ_API_KEY", "fake_groq_key")
+
+from app.core.crypto import CredentialVault, mask_secret
+from app.core.security import create_unsubscribe_token, decode_unsubscribe_token, hash_password, verify_password
+from app.services.dns_checker import check_domain_dns_health
+from app.services.lead_discovery import parse_csv_leads
+from app.services.llm_router import complete_text, detect_spam_triggers
+from app.services.mailer import classify_incoming_message, extract_bounced_recipient
+from app.services.scraper import parse_uploaded_document
+from app.services.verifier import verify_email_address
+from app.workers.shared import compute_next_window_time
+
+
+def test_aes256_gcm_vault_roundtrip():
+    vault = CredentialVault("my_super_secret_key_material")
+    payload = {"smtp_pass": "p@ssw0rd!", "gemini_api_key": "AIzaSyTest12345"}
+    encrypted = vault.encrypt_dict(payload)
+    assert encrypted.startswith("v1:")
+    assert "p@ssw0rd!" not in encrypted
+    decrypted = vault.decrypt_dict(encrypted)
+    assert decrypted == payload
+    assert mask_secret("AIzaSyTest12345") == "AIza...2345"
+
+
+def test_password_and_unsubscribe_token():
+    pw_hash = hash_password("StrongPass123!")
+    assert verify_password("StrongPass123!", pw_hash)
+    assert not verify_password("WrongPass", pw_hash)
+
+    tok = create_unsubscribe_token("ws-1", "camp-1", "lead-1", "alex@acme.com")
+    claims = decode_unsubscribe_token(tok)
+    assert claims["workspace_id"] == "ws-1"
+    assert claims["lead_id"] == "lead-1"
+    assert claims["email"] == "alex@acme.com"
+
+
+def test_csv_auto_column_mapping_and_dedup():
+    csv_data = (
+        "Email Address,First Name,Last Name,Title,Company,Website\n"
+        "alex@acme.io,Alex,Chen,VP Sales,Acme Corp,https://acme.io\n"
+        "alex@acme.io,Alex,Chen,VP Sales,Acme Corp,https://acme.io\n"
+        "sara@beta.co,Sara,Lee,Founder,Beta Inc,\n"
+    ).encode("utf-8")
+    parsed = parse_csv_leads(csv_data)
+    assert len(parsed["leads"]) == 2
+    assert parsed["leads"][0]["email"] == "alex@acme.io"
+    assert parsed["leads"][1]["company_website"] == "https://beta.co"
+
+
+def test_reply_ooo_bounce_unsubscribe_classification():
+    assert (
+        classify_incoming_message(
+            "mailer-daemon@googlemail.com",
+            "Delivery Status Notification (Failure)",
+            "550 5.1.1 The email account <bad@example.com> does not exist.",
+            {},
+        )
+        == "BOUNCE"
+    )
+    assert (
+        extract_bounced_recipient("Final-Recipient: rfc822; bounced.user@acme.com\nAction: failed")
+        == "bounced.user@acme.com"
+    )
+    assert (
+        classify_incoming_message(
+            "vp@prospect.com",
+            "Automatic reply: Out of Office",
+            "I am currently out of office until Monday.",
+            {"auto-submitted": "auto-replied"},
+        )
+        == "OOO"
+    )
+    assert (
+        classify_incoming_message(
+            "vp@prospect.com",
+            "Re: quick question",
+            "STOP",
+            {},
+        )
+        == "UNSUBSCRIBE"
+    )
+    assert (
+        classify_incoming_message(
+            "vp@prospect.com",
+            "Re: quick question",
+            "Sounds interesting, send me a calendar link for Thursday afternoon.",
+            {},
+        )
+        == "REPLY"
+    )
+
+
+def test_spam_word_guard_and_schedule_window():
+    warnings = detect_spam_triggers("Act now for a 100% free guaranteed winner!")
+    assert "act now" in warnings
+    assert "guaranteed" in warnings
+
+    saturday = datetime(2026, 12, 5, 11, 0, 0, tzinfo=timezone.utc)  # Saturday
+    projected = compute_next_window_time(
+        saturday,
+        {"days": [1, 2, 3, 4, 5], "start_hour": 9, "end_hour": 17, "tz": "UTC"},
+        jitter_min_s=0,
+        jitter_max_s=0,
+    )
+    assert projected.isoweekday() == 1  # Shifted to Monday
+    assert 9 <= projected.hour < 17
+
+
+@pytest.mark.asyncio
+async def test_email_verifier_blocks_syntax_and_disposable():
+    bad_syntax = await verify_email_address("not-an-email", perform_smtp_probe=False)
+    assert bad_syntax["status"] == "INVALID"
+
+    disposable = await verify_email_address("test@mailinator.com", perform_smtp_probe=False)
+    assert disposable["status"] == "INVALID"
+    assert "Disposable" in disposable["reason"]
+
+
+@pytest.mark.asyncio
+async def test_llm_circuit_breaker_falls_back_on_429(monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("GEMINI_API_KEY", "fake_gemini_key")
+    monkeypatch.setenv("GROQ_API_KEY", "fake_groq_key")
+    get_settings.cache_clear()
+
+    class Fake429(Exception):
+        status_code = 429
+
+    class FakeChoice:
+        def __init__(self, text: str):
+            self.message = type("Msg", (), {"content": text})()
+
+    class FakeResp:
+        def __init__(self, text: str):
+            self.choices = [FakeChoice(text)]
+
+    calls = []
+
+    async def fake_acompletion(**kwargs):
+        calls.append(kwargs["model"])
+        if kwargs["model"].startswith("gemini/"):
+            raise Fake429("429 Too Many Requests from Gemini")
+        return FakeResp("Fallback Groq succeeded")
+
+    with patch("app.services.llm_router.litellm.acompletion", side_effect=fake_acompletion):
+        res = await complete_text(
+            messages=[{"role": "user", "content": "Hello"}],
+            respect_token_bucket=False,
+        )
+    assert res["provider_id"] == "groq_free"
+    assert res["content"] == "Fallback Groq succeeded"
+    assert len(calls) == 2
+    get_settings.cache_clear()
+
+
+def test_parse_uploaded_pdf_docx_and_markdown():
+    # TXT / MD
+    assert parse_uploaded_document("pitch.md", b"# Hello World\nB2B SaaS") == "# Hello World\nB2B SaaS"
+
+    # DOCX
+    doc = Document()
+    doc.add_heading("Product Overview", level=1)
+    doc.add_paragraph("Automated B2B outbound pipeline.")
+    docx_buf = io.BytesIO()
+    doc.save(docx_buf)
+    parsed_docx = parse_uploaded_document("deck.docx", docx_buf.getvalue())
+    assert "Product Overview" in parsed_docx
+    assert "Automated B2B outbound pipeline." in parsed_docx
+
+    # PDF
+    pdf = pymupdf.open()
+    page = pdf.new_page()
+    page.insert_text((72, 72), "SignalSDR Enterprise Pitch")
+    pdf_bytes = pdf.tobytes()
+    pdf.close()
+    parsed_pdf = parse_uploaded_document("pitch.pdf", pdf_bytes)
+    assert "SignalSDR Enterprise Pitch" in parsed_pdf
+
+
+@pytest.mark.asyncio
+async def test_dns_checker_evaluates_spf_dkim_dmarc():
+    async def fake_query_txt(name: str, resolver):
+        if name == "tryacme.com":
+            return ["v=spf1 include:_spf.zoho.com -all"]
+        if name == "_dmarc.tryacme.com":
+            return ["v=DMARC1; p=quarantine; rua=mailto:dmarc@tryacme.com"]
+        if name == "zoho._domainkey.tryacme.com":
+            return ["v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A"]
+        return []
+
+    with patch("app.services.dns_checker._query_txt", side_effect=fake_query_txt):
+        report = await check_domain_dns_health("tryacme.com", dkim_selector="zoho")
+    assert report["spf"] == "PASS"
+    assert report["dkim"] == "PASS"
+    assert report["dmarc"] == "PASS"
+    assert report["overall"] == "PASS"

@@ -1,0 +1,37 @@
+from __future__ import annotations
+
+from app.main import app
+from app.workers import q_enrichment, q_llm_batch, q_mail_io, q_realtime
+
+
+def test_api_contract_routes_registered():
+    paths = set(app.openapi()["paths"].keys())
+    required_paths = [
+        "/health",
+        "/api/v1/auth/register",
+        "/api/v1/auth/login",
+        "/api/v1/auth/me",
+        "/api/v1/context/ingest",
+        "/api/v1/context/{profile_id}/answer",
+        "/api/v1/context/{profile_id}/icp",
+        "/api/v1/campaigns/{campaign_id}/leads/discover",
+        "/api/v1/campaigns/{campaign_id}/leads/import-csv",
+        "/api/v1/campaigns/{campaign_id}/generate-drafts",
+        "/api/v1/campaigns/{campaign_id}/launch",
+        "/api/v1/campaigns/{campaign_id}/metrics",
+        "/api/v1/inboxes/connect",
+        "/api/v1/replies",
+        "/api/v1/unsubscribe/{token}",
+        "/api/v1/settings/byok",
+        "/api/v1/settings/suppression",
+    ]
+    for path in required_paths:
+        assert path in paths, f"Missing API route: {path}"
+
+
+def test_all_four_isolated_worker_queues_configured():
+    assert q_realtime.WorkerSettings.queue_name == "q_realtime"
+    assert q_enrichment.WorkerSettings.queue_name == "q_enrichment"
+    assert q_llm_batch.WorkerSettings.queue_name == "q_llm_batch"
+    assert q_mail_io.WorkerSettings.queue_name == "q_mail_io"
+    assert len(q_mail_io.WorkerSettings.cron_jobs) == 2

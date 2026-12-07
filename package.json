@@ -1,0 +1,13 @@
+{
+  "name": "aisdr-platform",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev:web": "pnpm --filter web dev",
+    "build:web": "pnpm --filter web build",
+    "lint:web": "pnpm --filter web lint",
+    "typecheck:web": "pnpm --filter web typecheck",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down"
+  }
+}

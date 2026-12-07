@@ -1,0 +1,248 @@
+from __future__ import annotations
+
+import json
+from typing import Any, Dict, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, EmailStr, Field
+
+from app.core.crypto import vault
+from app.core.database import get_db_connection
+from app.core.redis_client import get_daily_sent_count
+from app.core.security import AuthContext, get_current_auth
+from app.services.dns_checker import check_domain_dns_health
+from app.services.mailer import verify_smtp_imap_login
+from app.workers.q_mail_io import sync_single_inbox
+
+router = APIRouter(prefix="/inboxes", tags=["Subdomain Inboxes & DNS"])
+
+
+class ConnectInboxRequest(BaseModel):
+    email: EmailStr
+    sender_name: Optional[str] = Field(default=None, max_length=120)
+    smtp_host: str = Field(min_length=2, max_length=255)
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    imap_host: str = Field(min_length=2, max_length=255)
+    imap_port: int = Field(default=993, ge=1, le=65535)
+    username: Optional[str] = Field(default=None, max_length=255)
+    password: str = Field(min_length=1, max_length=512)
+    daily_limit: int = Field(default=30, ge=1, le=200)
+    min_gap_seconds: int = Field(default=300, ge=30, le=3600)
+    dkim_selector: str = Field(default="default", max_length=64)
+    verify_connection: bool = True
+
+
+class UpdateInboxRequest(BaseModel):
+    sender_name: Optional[str] = Field(default=None, max_length=120)
+    daily_limit: Optional[int] = Field(default=None, ge=1, le=200)
+    min_gap_seconds: Optional[int] = Field(default=None, ge=30, le=3600)
+    health_status: Optional[str] = Field(default=None, pattern="^(ACTIVE|PAUSED)$")
+    dkim_selector: Optional[str] = Field(default=None, max_length=64)
+
+
+async def _serialize_inbox(row: Any, conn: Any) -> Dict[str, Any]:
+    inbox_id = str(row["id"])
+    try:
+        sent_today = await get_daily_sent_count(inbox_id)
+    except RuntimeError:
+        sent_today = 0
+
+    bounce_stats = await conn.fetchrow(
+        """
+        SELECT
+          COUNT(*) FILTER (WHERE status IN ('SENT', 'BOUNCED')) AS total_attempted,
+          COUNT(*) FILTER (WHERE status = 'BOUNCED') AS total_bounced
+        FROM outreach_emails
+        WHERE email_account_id = $1::uuid
+        """,
+        inbox_id,
+    )
+    attempted = int(bounce_stats["total_attempted"] or 0) if bounce_stats else 0
+    bounced = int(bounce_stats["total_bounced"] or 0) if bounce_stats else 0
+    bounce_rate = round((bounced / attempted) * 100, 2) if attempted > 0 else 0.0
+
+    dns_raw = row["dns_status"]
+    dns_status = json.loads(dns_raw) if isinstance(dns_raw, str) else (dns_raw or {})
+
+    return {
+        "id": inbox_id,
+        "workspace_id": str(row["workspace_id"]),
+        "email": row["email"],
+        "sender_name": row["sender_name"],
+        "domain": row["domain"],
+        "smtp_host": row["smtp_host"],
+        "smtp_port": row["smtp_port"],
+        "imap_host": row["imap_host"],
+        "imap_port": row["imap_port"],
+        "daily_limit": row["daily_limit"],
+        "sent_today": sent_today,
+        "min_gap_seconds": row["min_gap_seconds"],
+        "dkim_selector": row["dkim_selector"],
+        "dns_status": dns_status,
+        "health_status": row["health_status"],
+        "bounce_rate_pct": bounce_rate,
+        "total_sent": attempted,
+        "total_bounced": bounced,
+        "last_synced_uid": row["last_synced_uid"],
+        "created_at": row["created_at"].isoformat(),
+    }
+
+
+@router.get("")
+async def list_inboxes(auth: AuthContext = Depends(get_current_auth)):
+    async with get_db_connection(auth.workspace_id) as conn:
+        rows = await conn.fetch(
+            "SELECT * FROM email_accounts WHERE workspace_id = $1::uuid ORDER BY created_at DESC",
+            auth.workspace_id,
+        )
+        items = [await _serialize_inbox(r, conn) for r in rows]
+    return {"inboxes": items}
+
+
+@router.post("/connect", status_code=status.HTTP_201_CREATED)
+async def connect_inbox(
+    payload: ConnectInboxRequest,
+    auth: AuthContext = Depends(get_current_auth),
+):
+    email_l = payload.email.strip().lower()
+    domain = email_l.split("@", 1)[1]
+    login_user = (payload.username or email_l).strip()
+
+    if payload.verify_connection:
+        ok, msg = await verify_smtp_imap_login(
+            smtp_host=payload.smtp_host.strip(),
+            smtp_port=payload.smtp_port,
+            imap_host=payload.imap_host.strip(),
+            imap_port=payload.imap_port,
+            username=login_user,
+            password=payload.password,
+        )
+        if not ok:
+            raise HTTPException(status_code=400, detail=msg)
+
+    dns_report = await check_domain_dns_health(domain, dkim_selector=payload.dkim_selector)
+    encrypted_creds = vault.encrypt_dict({"username": login_user, "password": payload.password})
+
+    async with get_db_connection(auth.workspace_id) as conn:
+        existing = await conn.fetchval(
+            "SELECT id FROM email_accounts WHERE workspace_id = $1::uuid AND lower(email) = $2",
+            auth.workspace_id,
+            email_l,
+        )
+        if existing:
+            raise HTTPException(status_code=409, detail=f"Inbox {email_l} is already connected.")
+
+        row = await conn.fetchrow(
+            """
+            INSERT INTO email_accounts (
+                workspace_id, email, sender_name, domain,
+                smtp_host, smtp_port, imap_host, imap_port,
+                credentials_encrypted, daily_limit, min_gap_seconds,
+                dkim_selector, dns_status, health_status
+            )
+            VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, 'ACTIVE')
+            RETURNING *
+            """,
+            auth.workspace_id,
+            email_l,
+            payload.sender_name or email_l.split("@")[0],
+            domain,
+            payload.smtp_host.strip(),
+            payload.smtp_port,
+            payload.imap_host.strip(),
+            payload.imap_port,
+            encrypted_creds,
+            payload.daily_limit,
+            payload.min_gap_seconds,
+            payload.dkim_selector,
+            json.dumps(dns_report),
+        )
+        return await _serialize_inbox(row, conn)
+
+
+@router.post("/{inbox_id}/check-dns")
+async def recheck_inbox_dns(inbox_id: str, auth: AuthContext = Depends(get_current_auth)):
+    async with get_db_connection(auth.workspace_id) as conn:
+        row = await conn.fetchrow(
+            "SELECT * FROM email_accounts WHERE id = $1::uuid AND workspace_id = $2::uuid",
+            inbox_id,
+            auth.workspace_id,
+        )
+        if not row:
+            raise HTTPException(status_code=404, detail="Inbox not found")
+
+        dns_report = await check_domain_dns_health(row["domain"], dkim_selector=row["dkim_selector"])
+        updated = await conn.fetchrow(
+            """
+            UPDATE email_accounts
+            SET dns_status = $3::jsonb
+            WHERE id = $1::uuid AND workspace_id = $2::uuid
+            RETURNING *
+            """,
+            inbox_id,
+            auth.workspace_id,
+            json.dumps(dns_report),
+        )
+        return await _serialize_inbox(updated, conn)
+
+
+@router.patch("/{inbox_id}")
+async def update_inbox(
+    inbox_id: str,
+    payload: UpdateInboxRequest,
+    auth: AuthContext = Depends(get_current_auth),
+):
+    async with get_db_connection(auth.workspace_id) as conn:
+        row = await conn.fetchrow(
+            """
+            UPDATE email_accounts
+            SET sender_name = COALESCE($3, sender_name),
+                daily_limit = COALESCE($4, daily_limit),
+                min_gap_seconds = COALESCE($5, min_gap_seconds),
+                health_status = COALESCE($6, health_status),
+                dkim_selector = COALESCE($7, dkim_selector)
+            WHERE id = $1::uuid AND workspace_id = $2::uuid
+            RETURNING *
+            """,
+            inbox_id,
+            auth.workspace_id,
+            payload.sender_name,
+            payload.daily_limit,
+            payload.min_gap_seconds,
+            payload.health_status,
+            payload.dkim_selector,
+        )
+        if not row:
+            raise HTTPException(status_code=404, detail="Inbox not found")
+        return await _serialize_inbox(row, conn)
+
+
+@router.post("/{inbox_id}/sync-replies")
+async def manual_sync_replies(inbox_id: str, auth: AuthContext = Depends(get_current_auth)):
+    async with get_db_connection(auth.workspace_id) as conn:
+        row = await conn.fetchrow(
+            "SELECT * FROM email_accounts WHERE id = $1::uuid AND workspace_id = $2::uuid",
+            inbox_id,
+            auth.workspace_id,
+        )
+        if not row:
+            raise HTTPException(status_code=404, detail="Inbox not found")
+
+    try:
+        result = await sync_single_inbox(dict(row))
+        return result
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"IMAP sync failed: {exc}") from exc
+
+
+@router.delete("/{inbox_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_inbox(inbox_id: str, auth: AuthContext = Depends(get_current_auth)):
+    async with get_db_connection(auth.workspace_id) as conn:
+        res = await conn.execute(
+            "DELETE FROM email_accounts WHERE id = $1::uuid AND workspace_id = $2::uuid",
+            inbox_id,
+            auth.workspace_id,
+        )
+        if res == "DELETE 0":
+            raise HTTPException(status_code=404, detail="Inbox not found")
+    return None

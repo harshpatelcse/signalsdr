@@ -1,0 +1,150 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: aisdr_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aisdr}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aisdr_local_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-aisdr}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./apps/api/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aisdr} -d ${POSTGRES_DB:-aisdr}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: aisdr_redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy noeviction
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    container_name: aisdr_api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-aisdr}:${POSTGRES_PASSWORD:-aisdr_local_dev}@postgres:5432/${POSTGRES_DB:-aisdr}
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
+
+  worker-realtime:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    container_name: aisdr_worker_realtime
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-aisdr}:${POSTGRES_PASSWORD:-aisdr_local_dev}@postgres:5432/${POSTGRES_DB:-aisdr}
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: arq app.workers.q_realtime.WorkerSettings
+
+  worker-enrichment:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    container_name: aisdr_worker_enrichment
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-aisdr}:${POSTGRES_PASSWORD:-aisdr_local_dev}@postgres:5432/${POSTGRES_DB:-aisdr}
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+    command: arq app.workers.q_enrichment.WorkerSettings
+
+  worker-llm-batch:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    container_name: aisdr_worker_llm_batch
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-aisdr}:${POSTGRES_PASSWORD:-aisdr_local_dev}@postgres:5432/${POSTGRES_DB:-aisdr}
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: arq app.workers.q_llm_batch.WorkerSettings
+
+  worker-mail-io:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    container_name: aisdr_worker_mail_io
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-aisdr}:${POSTGRES_PASSWORD:-aisdr_local_dev}@postgres:5432/${POSTGRES_DB:-aisdr}
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: arq app.workers.q_mail_io.WorkerSettings
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: aisdr_caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    profiles:
+      - proxy
+
+volumes:
+  postgres_data:
+  redis_data:
+  caddy_data:
+  caddy_config:

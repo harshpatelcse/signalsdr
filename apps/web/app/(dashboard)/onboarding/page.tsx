@@ -1,0 +1,625 @@
+"use client";
+
+import React, { Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+  ArrowRight,
+  CheckCircle2,
+  FileText,
+  Globe,
+  Loader2,
+  Lock,
+  MessageSquare,
+  Sparkles,
+  Unlock,
+  Upload,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { apiRequest } from "@/lib/api";
+import { trackEvent } from "@/lib/analytics";
+
+interface CrossQuestion {
+  id: string;
+  field: string;
+  question: string;
+  why_it_matters?: string;
+  quick_chips?: string[];
+  suggested_answer?: string;
+}
+
+function OnboardingWorkflow() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const initialUrl = searchParams.get("url") || "";
+
+  const [urlsInput, setUrlsInput] = useState(initialUrl);
+  const [rawText, setRawText] = useState("");
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [ingesting, setIngesting] = useState(false);
+  const [synthesizing, setSynthesizing] = useState(false);
+  const [locking, setLocking] = useState(false);
+  const [creatingCampaign, setCreatingCampaign] = useState(false);
+  const [error, setError] = useState("");
+
+  const [profiles, setProfiles] = useState<any[]>([]);
+  const [activeProfile, setActiveProfile] = useState<any | null>(null);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [icpDraft, setIcpDraft] = useState<any | null>(null);
+  const [showMarkdown, setShowMarkdown] = useState(false);
+
+  useEffect(() => {
+    apiRequest<{ profiles: any[] }>("/api/v1/context/profiles")
+      .then((res) => {
+        const list = res.profiles || [];
+        setProfiles(list);
+        if (!initialUrl && list.length > 0) {
+          hydrateProfile(list[0]);
+        }
+      })
+      .catch(() => {});
+  }, [initialUrl]);
+
+  function hydrateProfile(prof: any) {
+    setActiveProfile(prof);
+    const qList: CrossQuestion[] = prof.cross_questions || [];
+    const initAnswers: Record<string, string> = {};
+    qList.forEach((q) => {
+      initAnswers[q.id] = q.suggested_answer || "";
+    });
+    setAnswers(initAnswers);
+    setIcpDraft(prof.icp_blueprint || null);
+  }
+
+  async function handleIngest(e: React.FormEvent) {
+    e.preventDefault();
+    setIngesting(true);
+    setError("");
+    try {
+      const form = new FormData();
+      if (rawText.trim()) form.append("raw_text", rawText.trim());
+      if (urlsInput.trim()) form.append("urls", urlsInput.trim());
+      selectedFiles.forEach((f) => form.append("files", f));
+
+      const res = await apiRequest<any>("/api/v1/context/ingest", {
+        method: "POST",
+        body: form,
+        isFormData: true,
+      });
+      hydrateProfile(res);
+      setProfiles((prev) => [res, ...prev.filter((p) => p.id !== res.id)]);
+    } catch (err: any) {
+      setError(err.message || "Context ingestion failed. Check URL or LLM API keys in Settings.");
+    } finally {
+      setIngesting(false);
+    }
+  }
+
+  async function handleSynthesizeIcp(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeProfile) return;
+    setSynthesizing(true);
+    setError("");
+    try {
+      const qaPairs = (activeProfile.cross_questions || []).map((q: CrossQuestion) => ({
+        id: q.id,
+        field: q.field,
+        question: q.question,
+        answer: answers[q.id] || q.suggested_answer || "",
+      }));
+      const res = await apiRequest<any>(`/api/v1/context/${activeProfile.id}/answer`, {
+        method: "POST",
+        body: JSON.stringify({ answers: qaPairs, lock_immediately: false }),
+      });
+      setActiveProfile(res);
+      setIcpDraft(res.icp_blueprint);
+    } catch (err: any) {
+      setError(err.message || "Failed to synthesize ICP Blueprint.");
+    } finally {
+      setSynthesizing(false);
+    }
+  }
+
+  async function handleToggleLock(lock: boolean) {
+    if (!activeProfile || !icpDraft) return;
+    setLocking(true);
+    setError("");
+    try {
+      const res = await apiRequest<any>(`/api/v1/context/${activeProfile.id}/icp`, {
+        method: "POST",
+        body: JSON.stringify({ icp_blueprint: icpDraft, is_icp_locked: lock }),
+      });
+      setActiveProfile(res);
+      setIcpDraft(res.icp_blueprint);
+      if (lock) {
+        trackEvent("icp_locked", { profile_id: res.id });
+      }
+    } catch (err: any) {
+      setError(err.message || "Failed to lock ICP Blueprint.");
+    } finally {
+      setLocking(false);
+    }
+  }
+
+  async function handleCreateCampaignFromIcp() {
+    if (!activeProfile) return;
+    setCreatingCampaign(true);
+    setError("");
+    try {
+      const companyName =
+        activeProfile.business_summary?.company_name ||
+        (activeProfile.source_urls?.[0] || "Outbound").replace(/^https?:\/\//, "").split("/")[0];
+      const camp = await apiRequest<any>("/api/v1/campaigns", {
+        method: "POST",
+        body: JSON.stringify({
+          business_profile_id: activeProfile.id,
+          name: `${companyName} — Autonomous Outbound`,
+        }),
+      });
+      router.push(`/campaigns/${camp.id}`);
+    } catch (err: any) {
+      setError(err.message || "Could not create campaign.");
+    } finally {
+      setCreatingCampaign(false);
+    }
+  }
+
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+            Context Ingestion &amp; ICP Lock Engine
+          </h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Module 1 &amp; 2 — Share your website, doc, or pitch. Answer 4–7 sharp cross-questions to lock your ICP Blueprint.
+          </p>
+        </div>
+
+        {profiles.length > 0 && (
+          <select
+            aria-label="Select existing business profile"
+            value={activeProfile?.id || ""}
+            onChange={(e) => {
+              const found = profiles.find((p) => p.id === e.target.value);
+              if (found) hydrateProfile(found);
+            }}
+            className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800"
+          >
+            {profiles.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.business_summary?.company_name || p.source_urls?.[0] || "Saved Profile"}{" "}
+                {p.is_icp_locked ? "(Locked)" : "(Draft)"}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
+      {error && (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          {error}
+        </div>
+      )}
+
+      {/* Step 1: Multi-Modal Context Input */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Globe className="h-4 w-4 text-blue-600" strokeWidth={1.6} />
+            1. Drop Your Business Context
+          </CardTitle>
+          <CardDescription>
+            Provide one or more website URLs, paste your pitch (up to 10,000 chars), or upload PDF / DOCX / TXT / MD files.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleIngest} className="space-y-5">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              <div className="space-y-2">
+                <label htmlFor="urlsInput" className="block text-sm font-medium text-slate-800">
+                  Website URL(s)
+                </label>
+                <Input
+                  id="urlsInput"
+                  placeholder="https://yourcompany.com, https://yourcompany.com/pricing"
+                  value={urlsInput}
+                  onChange={(e) => setUrlsInput(e.target.value)}
+                />
+                <p className="text-xs text-slate-500">
+                  Automatically crawls Homepage, About, Pricing, and Case Studies into clean markdown.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <label htmlFor="fileUpload" className="block text-sm font-medium text-slate-800">
+                  Upload Pitch Deck / Sales Doc (PDF, DOCX, TXT, MD &le; 10 MB)
+                </label>
+                <label
+                  htmlFor="fileUpload"
+                  className="flex h-10 cursor-pointer items-center justify-between rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3.5 text-sm text-slate-600 hover:border-blue-500 hover:bg-blue-50/40 transition-colors"
+                >
+                  <span className="flex items-center gap-2 truncate">
+                    <Upload className="h-4 w-4 text-blue-600 shrink-0" strokeWidth={1.5} />
+                    {selectedFiles.length > 0
+                      ? selectedFiles.map((f) => f.name).join(", ")
+                      : "Choose PDF, DOCX, TXT, or MD file..."}
+                  </span>
+                  <input
+                    id="fileUpload"
+                    type="file"
+                    multiple
+                    accept=".pdf,.docx,.txt,.md"
+                    className="sr-only"
+                    onChange={(e) => setSelectedFiles(Array.from(e.target.files || []))}
+                  />
+                </label>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label htmlFor="rawText" className="block text-sm font-medium text-slate-800">
+                  Quick Pitch / Product Notes
+                </label>
+                <span className="font-mono text-xs text-slate-400">
+                  {rawText.length} / 10,000
+                </span>
+              </div>
+              <Textarea
+                id="rawText"
+                maxLength={10000}
+                rows={4}
+                placeholder="Describe what your product does, who gets the most value, pricing model, and best customer case study..."
+                value={rawText}
+                onChange={(e) => setRawText(e.target.value)}
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-3">
+              <Button type="submit" disabled={ingesting}>
+                {ingesting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Extracting &amp; Generating Cross-Questions...
+                  </>
+                ) : (
+                  <>
+                    Analyze Context &amp; Start AI Interview
+                    <Sparkles className="h-4 w-4" />
+                  </>
+                )}
+              </Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+
+      {/* Step 2: Extracted Business Summary + AI Cross-Questioning */}
+      {activeProfile && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Extracted Profile Card */}
+          <Card className="lg:col-span-5">
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <CardTitle className="flex items-center gap-2">
+                  <FileText className="h-4 w-4 text-blue-600" strokeWidth={1.6} />
+                  Extracted Business Profile
+                </CardTitle>
+                <button
+                  type="button"
+                  onClick={() => setShowMarkdown((s) => !s)}
+                  className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
+                >
+                  {showMarkdown ? "Hide Markdown" : "View Raw Markdown"}
+                </button>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {showMarkdown ? (
+                <pre className="max-h-96 overflow-auto rounded-xl border border-slate-200 bg-slate-50 p-3.5 font-mono text-xs text-slate-700 whitespace-pre-wrap">
+                  {activeProfile.extracted_markdown || activeProfile.raw_text}
+                </pre>
+              ) : (
+                <div className="space-y-3 text-sm">
+                  <div>
+                    <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      Company
+                    </span>
+                    <p className="font-semibold text-slate-900">
+                      {activeProfile.business_summary?.company_name || "Detected Business"}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      Product &amp; Positioning
+                    </span>
+                    <p className="text-slate-700 leading-relaxed">
+                      {activeProfile.business_summary?.product_summary || "—"}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      Pricing Model
+                    </span>
+                    <p className="text-slate-700">
+                      {activeProfile.business_summary?.pricing_model || "Unknown"}
+                    </p>
+                  </div>
+                  {(activeProfile.business_summary?.differentiators || []).length > 0 && (
+                    <div>
+                      <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                        Differentiators
+                      </span>
+                      <ul className="mt-1 list-disc pl-4 space-y-1 text-xs text-slate-600">
+                        {activeProfile.business_summary.differentiators.map((d: string, i: number) => (
+                          <li key={i}>{d}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* AI Cross-Questioning Interview */}
+          <Card className="lg:col-span-7">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <MessageSquare className="h-4 w-4 text-blue-600" strokeWidth={1.6} />
+                2. AI Cross-Questioning ({(activeProfile.cross_questions || []).length} Targeted Questions)
+              </CardTitle>
+              <CardDescription>
+                Click a quick-select chip or refine your answer so the AI locks an accurate ICP Blueprint.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={handleSynthesizeIcp} className="space-y-5">
+                {(activeProfile.cross_questions || []).map((q: CrossQuestion, idx: number) => (
+                  <div
+                    key={q.id}
+                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-semibold text-blue-600">
+                        Q{idx + 1} &middot; {q.field}
+                      </span>
+                    </div>
+                    <p className="text-sm font-semibold text-slate-900">{q.question}</p>
+                    {q.why_it_matters && (
+                      <p className="text-xs text-slate-500">{q.why_it_matters}</p>
+                    )}
+
+                    {(q.quick_chips || []).length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {q.quick_chips!.map((chip) => {
+                          const selected = answers[q.id] === chip;
+                          return (
+                            <button
+                              key={chip}
+                              type="button"
+                              onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: chip }))}
+                              className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                                selected
+                                  ? "border-blue-600 bg-blue-600 text-white"
+                                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                              }`}
+                            >
+                              {chip}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <Input
+                      placeholder="Type or refine your answer..."
+                      value={answers[q.id] || ""}
+                      onChange={(e) =>
+                        setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))
+                      }
+                    />
+                  </div>
+                ))}
+
+                <div className="flex justify-end">
+                  <Button type="submit" disabled={synthesizing}>
+                    {synthesizing ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Synthesizing Blueprint...
+                      </>
+                    ) : (
+                      <>
+                        Generate ICP &amp; Value Prop Blueprint
+                        <ArrowRight className="h-4 w-4" />
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </form>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* Step 3: Structured Editable & Lockable ICP Blueprint */}
+      {icpDraft && activeProfile && (
+        <Card className={activeProfile.is_icp_locked ? "border-emerald-300 ring-1 ring-emerald-200" : ""}>
+          <CardHeader>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <CardTitle className="flex items-center gap-2.5">
+                  <span>3. ICP &amp; Value Proposition Blueprint</span>
+                  <Badge variant={activeProfile.is_icp_locked ? "emerald" : "amber"}>
+                    {activeProfile.is_icp_locked ? (
+                      <>
+                        <Lock className="h-3 w-3" /> Locked &amp; Ready
+                      </>
+                    ) : (
+                      <>
+                        <Unlock className="h-3 w-3" /> Review &amp; Lock
+                      </>
+                    )}
+                  </Badge>
+                </CardTitle>
+                <CardDescription>
+                  Edit any field directly, lock the blueprint, and launch a campaign from it.
+                </CardDescription>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                {activeProfile.is_icp_locked ? (
+                  <Button
+                    variant="outline"
+                    onClick={() => handleToggleLock(false)}
+                    disabled={locking}
+                  >
+                    <Unlock className="h-4 w-4" />
+                    Unlock to Edit
+                  </Button>
+                ) : (
+                  <Button onClick={() => handleToggleLock(true)} disabled={locking}>
+                    {locking ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Lock className="h-4 w-4" />
+                    )}
+                    Lock ICP Blueprint
+                  </Button>
+                )}
+
+                {activeProfile.is_icp_locked && (
+                  <Button
+                    onClick={handleCreateCampaignFromIcp}
+                    disabled={creatingCampaign}
+                    className="bg-emerald-600 hover:bg-emerald-700"
+                  >
+                    {creatingCampaign ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="h-4 w-4" />
+                    )}
+                    Create Campaign &rarr;
+                  </Button>
+                )}
+              </div>
+            </div>
+          </CardHeader>
+
+          <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Target Industries (comma-separated)
+              </label>
+              <Input
+                disabled={activeProfile.is_icp_locked}
+                value={(icpDraft.target_industries || []).join(", ")}
+                onChange={(e) =>
+                  setIcpDraft({
+                    ...icpDraft,
+                    target_industries: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
+                  })
+                }
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Buyer Personas / Job Titles
+              </label>
+              <Input
+                disabled={activeProfile.is_icp_locked}
+                value={(icpDraft.buyer_personas || []).join(", ")}
+                onChange={(e) =>
+                  setIcpDraft({
+                    ...icpDraft,
+                    buyer_personas: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
+                  })
+                }
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Geographies
+              </label>
+              <Input
+                disabled={activeProfile.is_icp_locked}
+                value={(icpDraft.geographies || []).join(", ")}
+                onChange={(e) =>
+                  setIcpDraft({
+                    ...icpDraft,
+                    geographies: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
+                  })
+                }
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Tone of Voice
+              </label>
+              <select
+                disabled={activeProfile.is_icp_locked}
+                value={icpDraft.tone_of_voice || "Direct"}
+                onChange={(e) => setIcpDraft({ ...icpDraft, tone_of_voice: e.target.value })}
+                className="flex h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 disabled:opacity-60"
+              >
+                <option value="Direct">Direct</option>
+                <option value="Consultative">Consultative</option>
+                <option value="Casual">Casual</option>
+              </select>
+            </div>
+
+            <div className="space-y-1.5 md:col-span-2">
+              <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Primary Pain Point
+              </label>
+              <Input
+                disabled={activeProfile.is_icp_locked}
+                value={icpDraft.primary_pain_point || ""}
+                onChange={(e) => setIcpDraft({ ...icpDraft, primary_pain_point: e.target.value })}
+              />
+            </div>
+
+            <div className="space-y-1.5 md:col-span-2">
+              <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Value Proposition
+              </label>
+              <Textarea
+                rows={2}
+                disabled={activeProfile.is_icp_locked}
+                value={icpDraft.value_proposition || ""}
+                onChange={(e) => setIcpDraft({ ...icpDraft, value_proposition: e.target.value })}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Desired Low-Friction CTA
+              </label>
+              <Input
+                disabled={activeProfile.is_icp_locked}
+                value={icpDraft.desired_cta || ""}
+                onChange={(e) => setIcpDraft({ ...icpDraft, desired_cta: e.target.value })}
+              />
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+export default function OnboardingPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-sm text-slate-500">Loading onboarding...</div>}>
+      <OnboardingWorkflow />
+    </Suspense>
+  );
+}

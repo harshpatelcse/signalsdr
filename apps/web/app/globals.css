@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-display: var(--font-plus-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+
+  --color-signal-cobalt: #2563EB;
+  --color-cobalt-deep: #1D4ED8;
+  --color-cobalt-wash: #EFF6FF;
+  --color-deliverability-emerald: #10B981;
+  --color-emerald-wash: #ECFDF5;
+  --color-pure-canvas: #FFFFFF;
+  --color-cool-slate: #F8FAFC;
+  --color-crisp-mist: #E2E8F0;
+  --color-obsidian-ink: #0F172A;
+  --color-slate-ink: #475569;
+  --color-steel-muted: #94A3B8;
+  --color-deep-obsidian: #09090B;
+  --color-carbon-card: #18181B;
+  --color-graphite-line: #27272A;
+  --color-signal-amber: #F59E0B;
+  --color-alert-rose: #EF4444;
+}
+
+:root {
+  color-scheme: light;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: #FFFFFF;
+  color: #0F172A;
+  font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1, h2, h3, h4, .font-display {
+  font-family: var(--font-plus-jakarta), ui-sans-serif, system-ui, sans-serif;
+}
+
+code, pre, .font-mono {
+  font-family: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

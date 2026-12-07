@@ -1,0 +1,571 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional
+
+import httpx
+import litellm
+
+from app.core.config import get_settings
+from app.core.redis_client import (
+    close_circuit,
+    get_circuit_states,
+    is_circuit_open,
+    open_circuit,
+    try_acquire_provider_slot,
+)
+
+litellm.suppress_debug_info = True
+
+
+class AllProvidersExhaustedError(RuntimeError):
+    """Raised when every configured LLM provider is rate-limited, tripped, or missing."""
+
+
+@dataclass
+class ProviderCandidate:
+    provider_id: str
+    label: str
+    model: str
+    api_key: str
+    is_byok: bool = False
+    account_id: str = ""
+    rpm_limit: int = 25
+
+
+DEFAULT_PROVIDER_ORDER = [
+    "byok_gemini",
+    "byok_groq",
+    "byok_openai",
+    "byok_anthropic",
+    "byok_openrouter",
+    "gemini_free",
+    "groq_free",
+    "openrouter_free",
+    "cloudflare_free",
+]
+
+
+def _extract_json_block(raw: str) -> Any:
+    cleaned = raw.strip()
+    fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", cleaned)
+    if fence_match:
+        cleaned = fence_match.group(1).strip()
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        # Attempt to locate outermost JSON object or array
+        obj_start = cleaned.find("{")
+        arr_start = cleaned.find("[")
+        starts = [i for i in (obj_start, arr_start) if i != -1]
+        if not starts:
+            raise
+        start = min(starts)
+        end = max(cleaned.rfind("}"), cleaned.rfind("]"))
+        if end > start:
+            return json.loads(cleaned[start : end + 1])
+        raise
+
+
+def build_candidates(byok_keys: Optional[Dict[str, str]] = None) -> List[ProviderCandidate]:
+    settings = get_settings()
+    byok = byok_keys or {}
+    candidates: List[ProviderCandidate] = []
+
+    if byok.get("gemini_api_key"):
+        candidates.append(
+            ProviderCandidate(
+                provider_id="byok_gemini",
+                label="BYOK Gemini",
+                model="gemini/gemini-2.0-flash",
+                api_key=byok["gemini_api_key"],
+                is_byok=True,
+                rpm_limit=60,
+            )
+        )
+    if byok.get("groq_api_key"):
+        candidates.append(
+            ProviderCandidate(
+                provider_id="byok_groq",
+                label="BYOK Groq",
+                model="groq/llama-3.3-70b-versatile",
+                api_key=byok["groq_api_key"],
+                is_byok=True,
+                rpm_limit=60,
+            )
+        )
+    if byok.get("openai_api_key"):
+        candidates.append(
+            ProviderCandidate(
+                provider_id="byok_openai",
+                label="BYOK OpenAI",
+                model="openai/gpt-4o-mini",
+                api_key=byok["openai_api_key"],
+                is_byok=True,
+                rpm_limit=120,
+            )
+        )
+    if byok.get("anthropic_api_key"):
+        candidates.append(
+            ProviderCandidate(
+                provider_id="byok_anthropic",
+                label="BYOK Anthropic",
+                model="anthropic/claude-3-5-haiku-latest",
+                api_key=byok["anthropic_api_key"],
+                is_byok=True,
+                rpm_limit=60,
+            )
+        )
+    if byok.get("openrouter_api_key"):
+        candidates.append(
+            ProviderCandidate(
+                provider_id="byok_openrouter",
+                label="BYOK OpenRouter",
+                model="openrouter/meta-llama/llama-3.3-70b-instruct:free",
+                api_key=byok["openrouter_api_key"],
+                is_byok=True,
+                rpm_limit=60,
+            )
+        )
+
+    # Platform Free-Tier Waterfall
+    if settings.GEMINI_API_KEY:
+        candidates.append(
+            ProviderCandidate(
+                provider_id="gemini_free",
+                label="Gemini Free Tier",
+                model="gemini/gemini-2.0-flash",
+                api_key=settings.GEMINI_API_KEY,
+                rpm_limit=15,
+            )
+        )
+    if settings.GROQ_API_KEY:
+        candidates.append(
+            ProviderCandidate(
+                provider_id="groq_free",
+                label="Groq Free Tier",
+                model="groq/llama-3.3-70b-versatile",
+                api_key=settings.GROQ_API_KEY,
+                rpm_limit=28,
+            )
+        )
+    if settings.OPENROUTER_API_KEY:
+        candidates.append(
+            ProviderCandidate(
+                provider_id="openrouter_free",
+                label="OpenRouter :free",
+                model="openrouter/meta-llama/llama-3.3-70b-instruct:free",
+                api_key=settings.OPENROUTER_API_KEY,
+                rpm_limit=18,
+            )
+        )
+    if settings.CLOUDFLARE_AI_API_TOKEN and settings.CLOUDFLARE_ACCOUNT_ID:
+        candidates.append(
+            ProviderCandidate(
+                provider_id="cloudflare_free",
+                label="Cloudflare Workers AI",
+                model="@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                api_key=settings.CLOUDFLARE_AI_API_TOKEN,
+                account_id=settings.CLOUDFLARE_ACCOUNT_ID,
+                rpm_limit=20,
+            )
+        )
+    return candidates
+
+
+async def _call_cloudflare_ai(
+    candidate: ProviderCandidate,
+    messages: List[Dict[str, str]],
+    temperature: float,
+    max_tokens: int,
+) -> str:
+    url = (
+        f"https://api.cloudflare.com/client/v4/accounts/"
+        f"{candidate.account_id}/ai/run/{candidate.model}"
+    )
+    headers = {"Authorization": f"Bearer {candidate.api_key}"}
+    payload = {
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    async with httpx.AsyncClient(timeout=45.0) as client:
+        resp = await client.post(url, headers=headers, json=payload)
+        if resp.status_code in (429, 500, 502, 503, 504):
+            raise RuntimeError(f"Cloudflare AI HTTP {resp.status_code}: {resp.text[:200]}")
+        resp.raise_for_status()
+        data = resp.json()
+        result = data.get("result", {})
+        return result.get("response") or result.get("text") or ""
+
+
+async def _call_single_provider(
+    candidate: ProviderCandidate,
+    messages: List[Dict[str, str]],
+    temperature: float,
+    max_tokens: int,
+    response_format: Optional[Dict[str, str]] = None,
+) -> str:
+    if candidate.provider_id == "cloudflare_free":
+        return await _call_cloudflare_ai(candidate, messages, temperature, max_tokens)
+
+    kwargs: Dict[str, Any] = {
+        "model": candidate.model,
+        "messages": messages,
+        "api_key": candidate.api_key,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "timeout": 45,
+    }
+    if response_format and (
+        candidate.model.startswith("openai/") or candidate.model.startswith("gemini/")
+    ):
+        kwargs["response_format"] = response_format
+
+    response = await litellm.acompletion(**kwargs)
+    return response.choices[0].message.content or ""
+
+
+def _is_retryable_provider_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    status_code = getattr(exc, "status_code", None)
+    if status_code in (429, 500, 502, 503, 504):
+        return True
+    needles = ("429", "rate limit", "rate_limit", "quota", "too many requests", "timeout", "503", "502")
+    return any(n in msg for n in needles)
+
+
+async def complete_text(
+    messages: List[Dict[str, str]],
+    byok_keys: Optional[Dict[str, str]] = None,
+    temperature: float = 0.4,
+    max_tokens: int = 1600,
+    json_mode: bool = False,
+    respect_token_bucket: bool = True,
+) -> Dict[str, Any]:
+    """
+    Executes an LLM call across the configured BYOK + free-tier waterfall
+    with Redis-backed circuit breakers (60s open on 429/5xx).
+    """
+    candidates = build_candidates(byok_keys)
+    if not candidates:
+        raise AllProvidersExhaustedError(
+            "No LLM API keys configured. Add a free Gemini/Groq/OpenRouter key in .env or workspace BYOK Settings."
+        )
+
+    errors: List[str] = []
+    for candidate in candidates:
+        try:
+            if await is_circuit_open(candidate.provider_id):
+                errors.append(f"{candidate.provider_id}: circuit_open")
+                continue
+        except RuntimeError:
+            # Redis not initialized in isolated unit-test context
+            pass
+
+        if respect_token_bucket:
+            try:
+                allowed = await try_acquire_provider_slot(candidate.provider_id, candidate.rpm_limit)
+                if not allowed:
+                    errors.append(f"{candidate.provider_id}: rpm_bucket_full")
+                    continue
+            except RuntimeError:
+                pass
+
+        try:
+            resp_fmt = {"type": "json_object"} if json_mode else None
+            content = await _call_single_provider(
+                candidate,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                response_format=resp_fmt,
+            )
+            try:
+                await close_circuit(candidate.provider_id)
+            except RuntimeError:
+                pass
+            return {
+                "content": content,
+                "provider_id": candidate.provider_id,
+                "model": candidate.model,
+            }
+        except Exception as exc:
+            err_msg = f"{candidate.provider_id}: {type(exc).__name__}: {str(exc)[:180]}"
+            errors.append(err_msg)
+            if _is_retryable_provider_error(exc):
+                try:
+                    await open_circuit(candidate.provider_id, ttl_seconds=60, reason=str(exc)[:120])
+                except RuntimeError:
+                    pass
+            await asyncio.sleep(0.05)
+            continue
+
+    raise AllProvidersExhaustedError("All LLM providers failed or tripped: " + " | ".join(errors))
+
+
+async def complete_json(
+    system_prompt: str,
+    user_prompt: str,
+    byok_keys: Optional[Dict[str, str]] = None,
+    temperature: float = 0.2,
+    max_tokens: int = 2000,
+) -> Dict[str, Any]:
+    messages = [
+        {"role": "system", "content": system_prompt + "\nReturn valid JSON only. No markdown commentary."},
+        {"role": "user", "content": user_prompt},
+    ]
+    res = await complete_text(
+        messages=messages,
+        byok_keys=byok_keys,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        json_mode=True,
+    )
+    parsed = _extract_json_block(res["content"])
+    return {
+        "data": parsed,
+        "provider_id": res["provider_id"],
+        "model": res["model"],
+    }
+
+
+async def get_llm_health_snapshot(byok_keys: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
+    candidates = build_candidates(byok_keys)
+    provider_ids = [c.provider_id for c in candidates] or DEFAULT_PROVIDER_ORDER
+    try:
+        states = await get_circuit_states(provider_ids)
+    except RuntimeError:
+        states = {}
+
+    snapshot: List[Dict[str, Any]] = []
+    for c in candidates:
+        st = states.get(c.provider_id, {"open": False, "reason": None, "retry_in_seconds": 0})
+        snapshot.append(
+            {
+                "provider_id": c.provider_id,
+                "label": c.label,
+                "model": c.model,
+                "is_byok": c.is_byok,
+                "status": "TRIPPED" if st["open"] else "HEALTHY",
+                "retry_in_seconds": st["retry_in_seconds"],
+                "reason": st["reason"],
+            }
+        )
+    return snapshot
+
+
+# ==============================================================================
+# High-Level Domain AI Prompts (Modules 1, 2, 4)
+# ==============================================================================
+
+SPAM_TRIGGER_WORDS = {
+    "guaranteed",
+    "100% free",
+    "act now",
+    "limited time",
+    "risk-free",
+    "buy now",
+    "click below",
+    "make money",
+    "winner",
+    "urgent",
+    "no obligation",
+    "miracle",
+}
+
+
+def detect_spam_triggers(text: str) -> List[str]:
+    lowered = text.lower()
+    return [word for word in sorted(SPAM_TRIGGER_WORDS) if word in lowered]
+
+
+async def analyze_context_and_generate_questions(
+    extracted_markdown: str,
+    raw_text: Optional[str] = None,
+    byok_keys: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    system = (
+        "You are an elite B2B GTM strategist and AI Sales Development Representative architect. "
+        "Analyze the user's business context, extract a crisp business profile summary, perform a gap analysis "
+        "against required ICP fields (Target Industry, Company Size, Geography, Buyer Persona / Job Titles, "
+        "Primary Pain Point, Proof / Case Study, Desired CTA), and ask ONLY 4 to 7 sharp, non-redundant "
+        "cross-questions to lock down the ICP and messaging angles."
+    )
+    user = f"""
+Analyze this business context and output JSON with this exact schema:
+{{
+  "business_summary": {{
+    "company_name": "string",
+    "product_summary": "2-3 sentence crisp description",
+    "pricing_model": "string or Unknown",
+    "core_features": ["string"],
+    "social_proof": ["string"],
+    "differentiators": ["string"]
+  }},
+  "detected_gaps": ["Target Industry", ...],
+  "cross_questions": [
+    {{
+      "id": "q1",
+      "field": "target_industry | company_size | geography | buyer_persona | pain_point | proof_point | desired_cta | tone",
+      "question": "Short sharp question",
+      "why_it_matters": "1-line reason",
+      "quick_chips": ["Option A", "Option B", "Option C"],
+      "suggested_answer": "Optional pre-filled guess based on context"
+    }}
+  ]
+}}
+
+RAW USER PITCH:
+{(raw_text or '')[:4000]}
+
+EXTRACTED WEBSITE / DOCUMENT MARKDOWN:
+{extracted_markdown[:12000]}
+"""
+    result = await complete_json(system, user, byok_keys=byok_keys, temperature=0.25, max_tokens=2200)
+    data = result["data"]
+    questions = data.get("cross_questions") or []
+    # Enforce 4-7 targeted questions bound
+    if len(questions) > 7:
+        data["cross_questions"] = questions[:7]
+    return {"result": data, "provider": result["provider_id"]}
+
+
+async def synthesize_icp_blueprint(
+    business_summary: Dict[str, Any],
+    extracted_markdown: str,
+    qa_pairs: List[Dict[str, Any]],
+    byok_keys: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    system = (
+        "You are a precision B2B outbound strategist. Synthesize the business summary and the user's "
+        "cross-question answers into a locked, actionable Ideal Customer Profile (ICP) & Value Proposition Blueprint."
+    )
+    user = f"""
+Output strict JSON matching this schema:
+{{
+  "target_industries": ["string"],
+  "company_size": {{
+    "min_employees": 10,
+    "max_employees": 250,
+    "label": "10-250 employees (Seed to Series B)"
+  }},
+  "geographies": ["United States", "United Kingdom"],
+  "buyer_personas": ["VP of Sales", "Founder", "Head of Growth"],
+  "primary_pain_point": "string",
+  "value_proposition": "1-2 sentence sharp value prop",
+  "proof_points": ["string"],
+  "messaging_angles": [
+    {{ "angle_name": "string", "hook": "string" }}
+  ],
+  "tone_of_voice": "Direct | Consultative | Casual",
+  "desired_cta": "string",
+  "search_keywords": ["string"]
+}}
+
+BUSINESS SUMMARY:
+{json.dumps(business_summary)}
+
+CROSS-QUESTION ANSWERS:
+{json.dumps(qa_pairs)}
+
+CONTEXT SNIPPET:
+{extracted_markdown[:4000]}
+"""
+    result = await complete_json(system, user, byok_keys=byok_keys, temperature=0.2, max_tokens=1800)
+    return {"blueprint": result["data"], "provider": result["provider_id"]}
+
+
+async def generate_personalized_sequence_for_lead(
+    icp_blueprint: Dict[str, Any],
+    business_summary: Dict[str, Any],
+    lead: Dict[str, Any],
+    custom_prompt_template: str,
+    system_prompt_template: str,
+    sequence_steps: List[Dict[str, Any]],
+    byok_keys: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    enrichment = lead.get("enrichment_data") or {}
+    company_summary = (
+        enrichment.get("company_summary")
+        or enrichment.get("meta_description")
+        or enrichment.get("headline")
+        or f"{lead.get('company_name') or 'their team'} in B2B software"
+    )
+    variables = {
+        "first_name": lead.get("first_name") or "there",
+        "last_name": lead.get("last_name") or "",
+        "company_name": lead.get("company_name") or "your company",
+        "job_title": lead.get("job_title") or "Leader",
+        "company_summary": str(company_summary)[:500],
+        "value_prop": icp_blueprint.get("value_proposition") or business_summary.get("product_summary", ""),
+        "cta": icp_blueprint.get("desired_cta") or "Worth a 10-minute chat next week?",
+        "pain_point": icp_blueprint.get("primary_pain_point") or "",
+    }
+
+    rendered_instruction = custom_prompt_template
+    for k, v in variables.items():
+        rendered_instruction = rendered_instruction.replace("{{" + k + "}}", str(v))
+
+    sys_prompt = (
+        system_prompt_template.strip()
+        or "You write hyper-personalized, human-sounding plain-text B2B cold emails. "
+        "Keep every email under 110 words, zero fluff, zero hype or spam trigger words, "
+        "one crisp low-friction CTA, and natural plain-text formatting."
+    )
+
+    steps_spec = [
+        {
+            "step_number": s.get("step_order", idx + 1),
+            "delay_days": s.get("delay_days", 0),
+            "instruction": s.get("prompt_instruction", ""),
+            "reply_in_thread": s.get("reply_in_thread", True),
+        }
+        for idx, s in enumerate(sequence_steps)
+    ]
+
+    user_prompt = f"""
+Generate a personalized multi-step cold email sequence for this prospect.
+
+PROSPECT VARIABLES:
+{json.dumps(variables)}
+
+ICP BLUEPRINT:
+{json.dumps(icp_blueprint)}
+
+CUSTOM PROMPT INSTRUCTION:
+{rendered_instruction}
+
+SEQUENCE STEPS TO GENERATE:
+{json.dumps(steps_spec)}
+
+Rules:
+1. Step 1 must have a concise, specific, lowercase/natural subject line (2-6 words, zero clickbait).
+2. Follow-ups with reply_in_thread=true must use "Re: <Step 1 Subject>" as their subject.
+3. Plain text only (no HTML, no markdown bold/bullets). Keep each email 55-110 words.
+4. End Step 1 with the exact low-friction CTA tone requested.
+
+Return strict JSON:
+{{
+  "emails": [
+    {{
+      "step_number": 1,
+      "subject": "string",
+      "body_text": "string"
+    }}
+  ]
+}}
+"""
+    res = await complete_json(sys_prompt, user_prompt, byok_keys=byok_keys, temperature=0.45, max_tokens=1800)
+    emails = res["data"].get("emails") or []
+    step1_subj = emails[0]["subject"] if emails else f"Quick question for {variables['company_name']}"
+    for idx, em in enumerate(emails):
+        em["step_number"] = int(em.get("step_number") or (idx + 1))
+        if idx > 0 and steps_spec[idx]["reply_in_thread"] if idx < len(steps_spec) else True:
+            if not str(em.get("subject", "")).lower().startswith("re:"):
+                em["subject"] = f"Re: {step1_subj}"
+        em["spam_warnings"] = detect_spam_triggers(f"{em.get('subject', '')} {em.get('body_text', '')}")
+    return {"emails": emails, "provider": res["provider_id"]}
