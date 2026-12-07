@@ -10,20 +10,32 @@ from app.core.config import get_settings
 from app.core.database import apply_migrations_if_needed, close_db_pool, get_pool, init_db_pool
 from app.core.redis_client import close_redis, get_redis, init_redis
 from app.routers import auth, campaigns, context, inboxes, leads, replies, settings as settings_router, webhooks
+from app.workers.embedded import start_embedded_workers, stop_embedded_workers
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    cfg = get_settings()
     await init_db_pool()
     migrations_path = Path(__file__).resolve().parent.parent / "migrations" / "001_initial_schema.sql"
     if migrations_path.exists():
         await apply_migrations_if_needed(str(migrations_path))
+    redis_ok = False
     try:
         await init_redis()
+        redis_ok = True
     except Exception:
         # Allow API startup even if Redis is temporarily unavailable; health endpoint reports status
         pass
+
+    workers, worker_tasks = ([], [])
+    if cfg.ENABLE_EMBEDDED_WORKERS and redis_ok:
+        workers, worker_tasks = await start_embedded_workers()
+
     yield
+
+    if worker_tasks:
+        await stop_embedded_workers(workers, worker_tasks)
     await close_redis()
     await close_db_pool()
 

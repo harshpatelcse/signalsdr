@@ -51,6 +51,7 @@ class Settings(BaseSettings):
     CUFINDER_API_KEY: str = ""
 
     # Concurrency & Safety Controls
+    ENABLE_EMBEDDED_WORKERS: bool = False
     MAX_BROWSER_PAGES: int = 4
     IMAP_POLL_INTERVAL_SECONDS: int = 300
     MAIL_DISPATCH_INTERVAL_SECONDS: int = 60

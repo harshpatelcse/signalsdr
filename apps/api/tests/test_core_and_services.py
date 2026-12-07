@@ -5,7 +5,6 @@ import os
 from datetime import datetime, timezone
 from unittest.mock import patch
 
-import pymupdf
 import pytest
 from docx import Document
 
@@ -182,13 +181,18 @@ def test_parse_uploaded_pdf_docx_and_markdown():
     assert "Product Overview" in parsed_docx
     assert "Automated B2B outbound pipeline." in parsed_docx
 
-    # PDF
-    pdf = pymupdf.open()
-    page = pdf.new_page()
-    page.insert_text((72, 72), "SignalSDR Enterprise Pitch")
-    pdf_bytes = pdf.tobytes()
-    pdf.close()
-    parsed_pdf = parse_uploaded_document("pitch.pdf", pdf_bytes)
+    # PDF (minimal valid PDF with text stream, zero external fixture dependency)
+    minimal_pdf = (
+        b"%PDF-1.4\n"
+        b"1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+        b"2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n"
+        b"3 0 obj<</Type/Page/MediaBox[0 0 612 792]/Parent 2 0 R/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>endobj\n"
+        b"4 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n"
+        b"5 0 obj<</Length 58>>stream\nBT /F1 12 Tf 72 720 Td (SignalSDR Enterprise Pitch) Tj ET\nendstream\nendobj\n"
+        b"xref\n0 6\n0000000000 65535 f \n0000000009 00000 n \n0000000056 00000 n \n0000000111 00000 n \n0000000229 00000 n \n0000000297 00000 n \n"
+        b"trailer<</Size 6/Root 1 0 R>>\nstartxref\n403\n%%EOF"
+    )
+    parsed_pdf = parse_uploaded_document("pitch.pdf", minimal_pdf)
     assert "SignalSDR Enterprise Pitch" in parsed_pdf
 
 

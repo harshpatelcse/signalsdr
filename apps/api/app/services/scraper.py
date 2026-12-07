@@ -6,11 +6,11 @@ import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import urljoin, urlparse
 
-import pymupdf as fitz  # PyMuPDF
 import html2text
 import httpx
 from bs4 import BeautifulSoup
 from docx import Document
+from pypdf import PdfReader
 
 from app.core.config import get_settings
 
@@ -205,16 +205,16 @@ async def micro_enrich_company_website(url_or_domain: str) -> Dict[str, Any]:
 
 
 def parse_uploaded_document(filename: str, content_bytes: bytes) -> str:
-    """Parses PDF (PyMuPDF), DOCX (python-docx), or TXT/MD into clean markdown/text."""
+    """Parses PDF (pypdf), DOCX (python-docx), or TXT/MD into clean markdown/text."""
     ext = (filename.rsplit(".", 1)[-1] if "." in filename else "").lower()
 
     if ext == "pdf":
         parts: List[str] = []
-        with fitz.open(stream=content_bytes, filetype="pdf") as doc:
-            for idx, page in enumerate(doc):
-                txt = page.get_text("text").strip()
-                if txt:
-                    parts.append(f"### Page {idx + 1}\n{txt}")
+        reader = PdfReader(io.BytesIO(content_bytes))
+        for idx, page in enumerate(reader.pages):
+            txt = (page.extract_text() or "").strip()
+            if txt:
+                parts.append(f"### Page {idx + 1}\n{txt}")
         return "\n\n".join(parts).strip()
 
     if ext == "docx":
