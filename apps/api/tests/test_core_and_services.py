@@ -5,6 +5,7 @@ import os
 from datetime import datetime, timezone
 from unittest.mock import patch
 
+import httpx
 import pytest
 from docx import Document
 
@@ -490,3 +491,117 @@ def test_parse_email_event_payload_brevo_and_resend():
     resend_payload = {"type": "email.bounced", "data": {"to": ["bad@gamma.dev"]}}
     parsed_resend = parse_email_event_payload(resend_payload)
     assert parsed_resend == [("bad@gamma.dev", "BOUNCE", "Provider bounce webhook (email.bounced)")]
+
+
+def test_copy_qa_spintax_liquid_and_readability_grader():
+    from app.services.copy_qa import grade_cold_email, render_liquid_conditionals, render_spintax, validate_spintax
+
+    ok, err = validate_spintax("{Hi|Hey} {{first_name}}")
+    assert ok is True and err is None
+    bad_ok, _ = validate_spintax("{Hi|Hey {{first_name}}")
+    assert bad_ok is False
+
+    rendered = render_spintax("{Hi|Hey} {{first_name}}, {quick note|short question}", seed="abc")
+    assert rendered in (
+        "Hi {{first_name}}, quick note",
+        "Hi {{first_name}}, short question",
+        "Hey {{first_name}}, quick note",
+        "Hey {{first_name}}, short question",
+    )
+
+    liq = render_liquid_conditionals(
+        "{% if hiring_signal %}Saw {{hiring_signal}}.{% else %}Quick note.{% endif %}",
+        {"hiring_signal": "3 SDR roles"},
+    )
+    assert liq == "Saw {{hiring_signal}}."
+
+    clean_res = grade_cold_email(
+        "SOC2 prep at Acme",
+        "Hi Maya, noticed Acme is hiring a Founding Security Lead. Teams at that stage usually spend 40 hours gathering audit evidence manually. Worth sharing how we cut that to 2 days?",
+        target_domain="acme.io",
+    )
+    assert clean_res["qa_score"] >= 85
+    assert clean_res["grade"] in ("A+", "A")
+
+    slop_res = grade_cold_email(
+        "URGENT: 100% FREE GUARANTEED REVOLUTIONARY SYNERGY FOR YOUR BUSINESS TODAY!!!",
+        "Hope this email finds you well! Let us delve into a game-changer to unlock your potential {{first_name}}!",
+    )
+    assert slop_res["qa_score"] < 50
+    assert slop_res["spam_triggers"]
+    assert slop_res["slop_phrases"]
+    assert "{{first_name}}" in slop_res["unresolved_vars"]
+
+
+def test_verifier_role_mx_fingerprint_and_permutator():
+    from app.services.verifier import classify_email_role, fingerprint_mx_provider, generate_email_permutations
+
+    assert classify_email_role("sales@acme.io") == {"is_role": True, "department": "Sales"}
+    assert classify_email_role("maya.patel@acme.io") == {"is_role": False, "department": None}
+
+    mx_g = fingerprint_mx_provider(["aspmx.l.google.com", "alt1.aspmx.l.google.com"])
+    assert mx_g["provider"] == "Google Workspace"
+    mx_sec = fingerprint_mx_provider(["us-smtp-inbound-1.mimecast.com"])
+    assert mx_sec["has_secure_gateway"] is True
+    assert mx_sec["gateway"] == "Mimecast"
+
+    perms = generate_email_permutations("Maya", "Patel", "acme.io", known_domain_emails=["alex.chen@acme.io"])
+    assert perms[0]["email"] == "maya.patel@acme.io"
+    assert perms[0]["pattern_matched_from_domain"] == "true"
+
+
+def test_reply_intent_ooo_return_date_and_calcom_webhook():
+    from app.routers.webhooks import parse_calcom_booking_payload
+    from app.services.mailer import classify_reply_intent, extract_ooo_return_date
+
+    ref = datetime(2026, 12, 8, 10, 0, tzinfo=timezone.utc)
+    dt = extract_ooo_return_date("I am out of office returning Dec 15, 2026 with limited access.", now_utc=ref)
+    assert dt is not None and dt.month == 12 and dt.day == 15
+
+    intent_int = classify_reply_intent("REPLY", "Re: quick question", "Sounds interesting! Can we book a 15 min call Thursday?")
+    assert intent_int["intent_label"] in ("MEETING_REQUEST", "INTERESTED")
+
+    intent_ref = classify_reply_intent("REPLY", "Re: quick question", "Please reach out to alex@acme.io, she handles RevOps.")
+    assert intent_ref["intent_label"] == "REFERRAL"
+    assert intent_ref["referral_email"] == "alex@acme.io"
+
+    ev, email_l, start_t = parse_calcom_booking_payload({
+        "triggerEvent": "BOOKING_CREATED",
+        "payload": {"startTime": "2026-12-10T15:00:00Z", "attendees": [{"email": "Maya@Acme.io"}]},
+    })
+    assert ev == "BOOKING_CREATED" and email_l == "maya@acme.io" and start_t.startswith("2026-12-10")
+
+
+@pytest.mark.asyncio
+async def test_public_email_grader_and_mcp_tool():
+    from app.main import app
+    from app.mcp_server import TOOLS, handle_tool_call
+
+    assert len(TOOLS) >= 6
+    mcp_res = await handle_tool_call("signalsdr_grade_email", {"subject": "Quick note", "body_text": "Hi Maya, worth a 10 min chat on SOC2?"})
+    assert "qa_score" in mcp_res
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post(
+            "/api/v1/tools/email-grader",
+            json={"subject": "Quick SOC2 note", "body_text": "Hi Maya, noticed Acme is hiring security roles. Worth sharing a 2-min demo?"},
+        )
+    assert resp.status_code == 200
+    assert resp.json()["qa_score"] >= 80
+
+
+def test_timezone_inference_and_icp_fit_scorer():
+    from app.services.scraper import infer_timezone_from_domain_and_text
+    from app.services.signals import compute_icp_fit_score
+
+    assert infer_timezone_from_domain_and_text("acme.co.uk", "") == "Europe/London"
+    assert infer_timezone_from_domain_and_text("acme.io", "Headquartered in San Francisco, California") == "America/Los_Angeles"
+
+    fit = compute_icp_fit_score(
+        {"search_keywords": ["fintech", "compliance"], "target_industries": ["SaaS"]},
+        {"company_name": "Acme Fintech", "match_reason": "Needs compliance automation"},
+        {"tech_stack": ["Stripe", "Vanta"], "ats": {"total_jobs": 4, "notable_roles": ["SOC2 Lead"]}},
+        verification_confidence=95,
+    )
+    assert fit >= 80

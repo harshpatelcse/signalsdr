@@ -21,7 +21,12 @@ from app.core.security import (
     get_current_auth,
 )
 from app.services.dns_checker import check_domain_dns_health
-from app.services.mailer import send_gmail_api_email, send_smtp_email, verify_smtp_imap_login
+from app.services.mailer import (
+    send_gmail_api_email,
+    send_microsoft_graph_email,
+    send_smtp_email,
+    verify_smtp_imap_login,
+)
 from app.workers.q_mail_io import sync_single_inbox
 
 GOOGLE_OAUTH_SCOPES = " ".join(
@@ -32,6 +37,7 @@ GOOGLE_OAUTH_SCOPES = " ".join(
         "https://www.googleapis.com/auth/userinfo.profile",
     ]
 )
+MICROSOFT_OAUTH_SCOPES = "offline_access User.Read Mail.Send Mail.Read"
 
 router = APIRouter(prefix="/inboxes", tags=["Subdomain Inboxes & DNS"])
 
@@ -67,6 +73,7 @@ class UpdateInboxRequest(BaseModel):
     min_gap_seconds: Optional[int] = Field(default=None, ge=30, le=3600)
     health_status: Optional[str] = Field(default=None, pattern="^(ACTIVE|PAUSED)$")
     dkim_selector: Optional[str] = Field(default=None, max_length=64)
+    warmup_enabled: Optional[bool] = None
 
 
 class TestSendRequest(BaseModel):
@@ -115,6 +122,8 @@ async def _serialize_inbox(row: Any, conn: Any) -> Dict[str, Any]:
         "dkim_selector": row["dkim_selector"],
         "dns_status": dns_status,
         "health_status": row["health_status"],
+        "warmup_enabled": bool(row["warmup_enabled"]) if "warmup_enabled" in row else False,
+        "warmup_day": int(row["warmup_day"]) if "warmup_day" in row and row["warmup_day"] is not None else 0,
         "bounce_rate_pct": bounce_rate,
         "total_sent": attempted,
         "total_bounced": bounced,
@@ -336,6 +345,145 @@ async def google_inbox_oauth_callback(
     return RedirectResponse(url=f"{fe_url}/inboxes?connected={quote_plus(gmail_email)}")
 
 
+def _resolve_microsoft_redirect_uri(request: Request) -> str:
+    settings = get_settings()
+    if settings.MICROSOFT_OAUTH_REDIRECT_URI:
+        return settings.MICROSOFT_OAUTH_REDIRECT_URI
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    return f"{proto}://{host}{settings.API_V1_PREFIX}/inboxes/oauth/microsoft/callback"
+
+
+@router.get("/oauth/microsoft/status")
+async def microsoft_oauth_status():
+    settings = get_settings()
+    return {"configured": bool(settings.MICROSOFT_CLIENT_ID and settings.MICROSOFT_CLIENT_SECRET)}
+
+
+@router.get("/oauth/microsoft/start")
+async def start_microsoft_inbox_oauth(
+    request: Request,
+    frontend_origin: Optional[str] = None,
+    auth: AuthContext = Depends(get_current_auth),
+):
+    settings = get_settings()
+    if not settings.MICROSOFT_CLIENT_ID or not settings.MICROSOFT_CLIENT_SECRET:
+        raise HTTPException(
+            status_code=400,
+            detail="Microsoft 365 OAuth Client is not configured on the API server yet (MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET).",
+        )
+    redirect_uri = _resolve_microsoft_redirect_uri(request)
+    fe_url = (frontend_origin or settings.FRONTEND_URL).rstrip("/")
+    state = create_oauth_state_token(auth.workspace_id, fe_url, redirect_uri)
+    params = urlencode(
+        {
+            "client_id": settings.MICROSOFT_CLIENT_ID,
+            "response_type": "code",
+            "redirect_uri": redirect_uri,
+            "response_mode": "query",
+            "scope": MICROSOFT_OAUTH_SCOPES,
+            "prompt": "consent",
+            "state": state,
+        }
+    )
+    return {
+        "auth_url": f"https://login.microsoftonline.com/{settings.MICROSOFT_TENANT_ID}/oauth2/v2.0/authorize?{params}",
+        "redirect_uri": redirect_uri,
+    }
+
+
+@router.get("/oauth/microsoft/callback")
+async def microsoft_inbox_oauth_callback(
+    code: Optional[str] = None,
+    state: Optional[str] = None,
+    error: Optional[str] = None,
+):
+    settings = get_settings()
+    if not state:
+        return RedirectResponse(url=f"{settings.FRONTEND_URL.rstrip('/')}/inboxes?oauth_error=missing_state")
+
+    claims = decode_oauth_state_token(state)
+    fe_url = (claims.get("frontend_url") or settings.FRONTEND_URL).rstrip("/")
+    workspace_id = str(claims["workspace_id"])
+    redirect_uri = str(claims["redirect_uri"])
+
+    if error or not code:
+        return RedirectResponse(url=f"{fe_url}/inboxes?oauth_error={quote_plus(error or 'cancelled')}")
+
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        tok_resp = await client.post(
+            f"https://login.microsoftonline.com/{settings.MICROSOFT_TENANT_ID}/oauth2/v2.0/token",
+            data={
+                "code": code,
+                "client_id": settings.MICROSOFT_CLIENT_ID,
+                "client_secret": settings.MICROSOFT_CLIENT_SECRET,
+                "redirect_uri": redirect_uri,
+                "grant_type": "authorization_code",
+                "scope": MICROSOFT_OAUTH_SCOPES,
+            },
+        )
+        if tok_resp.status_code >= 400:
+            return RedirectResponse(url=f"{fe_url}/inboxes?oauth_error=ms_token_exchange_failed")
+        tok = tok_resp.json()
+        access_token = str(tok.get("access_token") or "")
+        refresh_token = str(tok.get("refresh_token") or "")
+
+        prof_resp = await client.get(
+            "https://graph.microsoft.com/v1.0/me",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        if prof_resp.status_code >= 400:
+            return RedirectResponse(url=f"{fe_url}/inboxes?oauth_error=ms_profile_fetch_failed")
+        prof = prof_resp.json()
+
+    ms_email = str(prof.get("mail") or prof.get("userPrincipalName") or "").strip().lower()
+    sender_name = str(prof.get("displayName") or ms_email.split("@")[0]).strip()
+    if not ms_email or "@" not in ms_email:
+        return RedirectResponse(url=f"{fe_url}/inboxes?oauth_error=missing_email")
+
+    domain = ms_email.split("@", 1)[1]
+    dns_report = await check_domain_dns_health(domain, dkim_selector="selector1")
+    creds_payload = {
+        "auth_type": "oauth2_microsoft",
+        "email": ms_email,
+        "access_token": access_token,
+        "refresh_token": refresh_token,
+        "expires_at": int(time.time() + int(tok.get("expires_in") or 3500)),
+    }
+    encrypted_creds = vault.encrypt_dict(creds_payload)
+
+    async with get_db_connection(workspace_id) as conn:
+        await conn.execute(
+            """
+            INSERT INTO email_accounts (
+                workspace_id, email, sender_name, domain,
+                smtp_host, smtp_port, imap_host, imap_port,
+                credentials_encrypted, daily_limit, min_gap_seconds,
+                dkim_selector, dns_status, health_status
+            )
+            VALUES ($1::uuid, $2, $3, $4, 'ms-graph', 443, 'ms-graph', 443, $5, 30, 300, 'selector1', $6::jsonb, 'ACTIVE')
+            ON CONFLICT (workspace_id, email)
+            DO UPDATE SET
+                sender_name = EXCLUDED.sender_name,
+                smtp_host = 'ms-graph',
+                smtp_port = 443,
+                imap_host = 'ms-graph',
+                imap_port = 443,
+                credentials_encrypted = EXCLUDED.credentials_encrypted,
+                dns_status = EXCLUDED.dns_status,
+                health_status = 'ACTIVE'
+            """,
+            workspace_id,
+            ms_email,
+            sender_name,
+            domain,
+            encrypted_creds,
+            json.dumps(dns_report),
+        )
+
+    return RedirectResponse(url=f"{fe_url}/inboxes?connected={quote_plus(ms_email)}")
+
+
 @router.post("/{inbox_id}/check-dns")
 async def recheck_inbox_dns(inbox_id: str, auth: AuthContext = Depends(get_current_auth)):
     async with get_db_connection(auth.workspace_id) as conn:
@@ -376,7 +524,9 @@ async def update_inbox(
                 daily_limit = COALESCE($4, daily_limit),
                 min_gap_seconds = COALESCE($5, min_gap_seconds),
                 health_status = COALESCE($6, health_status),
-                dkim_selector = COALESCE($7, dkim_selector)
+                dkim_selector = COALESCE($7, dkim_selector),
+                warmup_enabled = COALESCE($8, warmup_enabled),
+                warmup_started_at = CASE WHEN $8 IS TRUE AND warmup_started_at IS NULL THEN now() ELSE warmup_started_at END
             WHERE id = $1::uuid AND workspace_id = $2::uuid
             RETURNING *
             """,
@@ -387,6 +537,7 @@ async def update_inbox(
             payload.min_gap_seconds,
             payload.health_status,
             payload.dkim_selector,
+            payload.warmup_enabled,
         )
         if not row:
             raise HTTPException(status_code=404, detail="Inbox not found")
@@ -445,6 +596,26 @@ async def send_test_email(
                 subject=payload.subject or "SignalSDR Deliverability Test",
                 body_text=body,
                 unsubscribe_url=f"{settings.FRONTEND_URL.rstrip('/')}/unsubscribe/test",
+            )
+            if updated_creds != creds:
+                async with get_db_connection(auth.workspace_id) as conn:
+                    await conn.execute(
+                        "UPDATE email_accounts SET credentials_encrypted = $2 WHERE id = $1::uuid",
+                        inbox_id,
+                        vault.encrypt_dict(updated_creds),
+                    )
+        elif creds.get("auth_type") == "oauth2_microsoft":
+            msg_id, updated_creds = await send_microsoft_graph_email(
+                creds=creds,
+                client_id=settings.MICROSOFT_CLIENT_ID,
+                client_secret=settings.MICROSOFT_CLIENT_SECRET,
+                from_email=row["email"],
+                sender_name=row["sender_name"],
+                to_email=str(payload.to_email),
+                subject=payload.subject or "SignalSDR Deliverability Test",
+                body_text=body,
+                unsubscribe_url=f"{settings.FRONTEND_URL.rstrip('/')}/unsubscribe/test",
+                tenant_id=settings.MICROSOFT_TENANT_ID,
             )
             if updated_creds != creds:
                 async with get_db_connection(auth.workspace_id) as conn:

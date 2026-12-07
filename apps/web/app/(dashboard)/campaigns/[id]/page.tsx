@@ -8,6 +8,8 @@ import {
   AlertTriangle,
   BarChart3,
   CheckCircle2,
+  Clock,
+  FlaskConical,
   Loader2,
   Pause,
   Play,
@@ -16,6 +18,7 @@ import {
   Rocket,
   Save,
   Send,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Zap,
@@ -34,6 +37,9 @@ const DYNAMIC_VARIABLES = [
   "{{job_title}}",
   "{{company_summary}}",
   "{{signals}}",
+  "{{hiring_signal}}",
+  "{{aeo_finding}}",
+  "{{evidence}}",
   "{{tech_stack}}",
   "{{value_prop}}",
   "{{cta}}",
@@ -60,6 +66,13 @@ export default function CampaignStudioPage() {
     end_hour: 17,
     tz: "UTC",
   });
+  const [abTestEnabled, setAbTestEnabled] = useState(false);
+  const [abVariantB, setAbVariantB] = useState(
+    "Lead with a 1-sentence observation from their hiring/AEO signal and ask a low-friction yes/no question."
+  );
+  const [timezoneAware, setTimezoneAware] = useState(true);
+  const [preflight, setPreflight] = useState<any | null>(null);
+  const [refreshingPreflight, setRefreshingPreflight] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -72,11 +85,12 @@ export default function CampaignStudioPage() {
 
   const loadAll = useCallback(async () => {
     if (!campaignId) return;
-    const [camp, inboxRes, draftRes, metRes] = await Promise.all([
+    const [camp, inboxRes, draftRes, metRes, preRes] = await Promise.all([
       apiRequest<any>(`/api/v1/campaigns/${campaignId}`),
       apiRequest<{ inboxes: any[] }>("/api/v1/inboxes"),
       apiRequest<{ drafts: any[] }>(`/api/v1/campaigns/${campaignId}/drafts`),
       apiRequest<any>(`/api/v1/campaigns/${campaignId}/metrics`),
+      apiRequest<any>(`/api/v1/campaigns/${campaignId}/preflight`).catch(() => null),
     ]);
     setCampaign(camp);
     setCustomPrompt(camp.custom_prompt_template || "");
@@ -84,10 +98,30 @@ export default function CampaignStudioPage() {
     setSteps(camp.sequence_steps || []);
     setSelectedInboxIds(camp.assigned_inbox_ids || []);
     setScheduleWindow(camp.schedule_window || { days: [1, 2, 3, 4, 5], start_hour: 9, end_hour: 17, tz: "UTC" });
+    setAbTestEnabled(Boolean(camp.ab_test_enabled));
+    setTimezoneAware(camp.timezone_aware !== undefined ? Boolean(camp.timezone_aware) : true);
+    if (Array.isArray(camp.ab_variants) && camp.ab_variants.length > 1) {
+      const bVar = camp.ab_variants.find((v: any) => v?.label === "B") || camp.ab_variants[1];
+      if (bVar?.instruction) setAbVariantB(bVar.instruction);
+    }
     setInboxes(inboxRes.inboxes || []);
     setDrafts(draftRes.drafts || []);
     setMetricsData(metRes);
+    setPreflight(preRes);
   }, [campaignId]);
+
+  async function refreshPreflight() {
+    if (!campaignId) return;
+    setRefreshingPreflight(true);
+    try {
+      const preRes = await apiRequest<any>(`/api/v1/campaigns/${campaignId}/preflight`);
+      setPreflight(preRes);
+    } catch {
+      // ignore non-fatal preflight refresh error
+    } finally {
+      setRefreshingPreflight(false);
+    }
+  }
 
   useEffect(() => {
     loadAll().catch((err: any) => setError(err.message || "Failed to load campaign"));
@@ -105,6 +139,14 @@ export default function CampaignStudioPage() {
           system_prompt_template: systemPrompt,
           assigned_inbox_ids: selectedInboxIds,
           schedule_window: scheduleWindow,
+          ab_test_enabled: abTestEnabled,
+          ab_variants: abTestEnabled
+            ? [
+                { label: "A", instruction: "Use default ICP value-prop + direct question angle." },
+                { label: "B", instruction: abVariantB },
+              ]
+            : [],
+          timezone_aware: timezoneAware,
           sequence_steps: steps.map((s, idx) => ({
             step_order: idx + 1,
             delay_days: Number(s.delay_days || 0),
@@ -114,7 +156,8 @@ export default function CampaignStudioPage() {
         }),
       });
       setCampaign(updated);
-      setFeedback("Prompt template, sequence timeline, and inbox rotation saved.");
+      await refreshPreflight();
+      setFeedback("Prompt template, A/B settings, sequence timeline, and inbox rotation saved.");
     } catch (err: any) {
       setError(err.message || "Failed to save campaign settings.");
     } finally {
@@ -384,7 +427,65 @@ export default function CampaignStudioPage() {
       </div>
 
       {activeTab === "studio" ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="space-y-6">
+          {preflight && (
+            <div className="rounded-2xl border-2 border-[#14121B] bg-white p-4 shadow-[4px_4px_0px_#14121B] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="rounded-xl border-2 border-[#14121B] bg-[#E2FCEF] p-2.5 text-[#055C42]">
+                  <ShieldCheck className="h-5 w-5" />
+                </div>
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-display text-sm font-extrabold text-[#14121B]">
+                      Pre-Flight Deliverability &amp; Copy Audit
+                    </span>
+                    <Badge
+                      variant={
+                        preflight.readiness_score >= 84
+                          ? "emerald"
+                          : preflight.readiness_score >= 65
+                          ? "amber"
+                          : "rose"
+                      }
+                    >
+                      Grade {preflight.grade} ({preflight.readiness_score}/100)
+                    </Badge>
+                    <Badge variant="cobalt">Avg Copy QA: {preflight.avg_copy_qa_score}/100</Badge>
+                    <Badge variant="slate">
+                      {preflight.leads_valid}/{preflight.leads_total} Valid Leads
+                    </Badge>
+                  </div>
+                  {(preflight.warnings || []).length > 0 ? (
+                    <ul className="space-y-0.5 text-xs font-medium text-[#B02405]">
+                      {preflight.warnings.map((w: string, idx: number) => (
+                        <li key={idx}>&bull; {w}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-xs font-semibold text-[#055C42]">
+                      All DNS, lead hygiene, inbox rotation, and Copy QA checks passed cleanly.
+                    </p>
+                  )}
+                </div>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={refreshPreflight}
+                disabled={refreshingPreflight}
+              >
+                {refreshingPreflight ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                )}
+                Re-Audit
+              </Button>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left: Prompt Editor, Sequence Steps, Schedule Window, Inboxes */}
           <div className="lg:col-span-6 space-y-6">
             <Card>
@@ -393,7 +494,9 @@ export default function CampaignStudioPage() {
                   <div>
                     <CardTitle>Custom AI Prompt Studio</CardTitle>
                     <CardDescription>
-                      Click any variable pill to insert live lead context &amp; buying signals.
+                      Click any variable pill to insert live lead context. Supports Spintax{" "}
+                      <code className="font-mono text-[11px] bg-[#FAF7F0] px-1 rounded">{"{Hi|Hello}"}</code> and Liquid{" "}
+                      <code className="font-mono text-[11px] bg-[#FAF7F0] px-1 rounded">{"{% if hiring_signal %}...{% endif %}"}</code>.
                     </CardDescription>
                   </div>
                   <Button
@@ -605,7 +708,7 @@ export default function CampaignStudioPage() {
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-xs font-bold text-[#4D4A5E]">Timezone</label>
+                    <label className="text-xs font-bold text-[#4D4A5E]">Fallback Window TZ</label>
                     <Input
                       value={scheduleWindow.tz || "UTC"}
                       onChange={(e) =>
@@ -614,6 +717,58 @@ export default function CampaignStudioPage() {
                     />
                   </div>
                 </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <label className="flex items-start gap-2.5 rounded-xl border-2 border-[#14121B]/20 bg-[#FAF7F0] p-3 text-xs cursor-pointer hover:border-[#14121B]">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={timezoneAware}
+                      onChange={(e) => setTimezoneAware(e.target.checked)}
+                    />
+                    <div>
+                      <span className="font-extrabold text-[#14121B] inline-flex items-center gap-1">
+                        <Clock className="h-3.5 w-3.5 text-[#4B2BFF]" />
+                        Recipient Timezone Matching
+                      </span>
+                      <p className="text-[11px] text-[#4D4A5E] mt-0.5">
+                        Auto-schedules emails in each prospect&rsquo;s local business hours.
+                      </p>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 rounded-xl border-2 border-[#14121B]/20 bg-[#FAF7F0] p-3 text-xs cursor-pointer hover:border-[#14121B]">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={abTestEnabled}
+                      onChange={(e) => setAbTestEnabled(e.target.checked)}
+                    />
+                    <div>
+                      <span className="font-extrabold text-[#14121B] inline-flex items-center gap-1">
+                        <FlaskConical className="h-3.5 w-3.5 text-[#FF4D24]" />
+                        50/50 A/B Angle Split Test
+                      </span>
+                      <p className="text-[11px] text-[#4D4A5E] mt-0.5">
+                        Splits prospects between Variant A and a distinct Variant B hook.
+                      </p>
+                    </div>
+                  </label>
+                </div>
+
+                {abTestEnabled && (
+                  <div className="space-y-1.5 rounded-xl border-2 border-[#14121B]/20 bg-[#FFF7D6] p-3">
+                    <label className="text-xs font-extrabold text-[#14121B]">
+                      Variant B Creative Angle Instruction
+                    </label>
+                    <Input
+                      value={abVariantB}
+                      onChange={(e) => setAbVariantB(e.target.value)}
+                      placeholder="e.g., Lead with AEO schema finding and offer a 60s Loom teardown."
+                      className="bg-white text-xs"
+                    />
+                  </div>
+                )}
               </CardContent>
             </Card>
           </div>
@@ -673,6 +828,7 @@ export default function CampaignStudioPage() {
             </Card>
           </div>
         </div>
+        </div>
       ) : (
         <div className="space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border-2 border-[#14121B] bg-white p-4 shadow-[4px_4px_0px_#14121B]">
@@ -712,6 +868,42 @@ export default function CampaignStudioPage() {
               </Card>
             ))}
           </div>
+
+          {(metricsData?.ab_variants || []).length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <FlaskConical className="h-4 w-4 text-[#FF4D24]" />
+                  A/B Variant Reply Scoreboard
+                </CardTitle>
+                <CardDescription>
+                  Step-1 variant attribution comparing sent volume vs. replies and booked calls.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {(metricsData?.ab_variants || []).map((ab: any) => (
+                    <div
+                      key={ab.variant}
+                      className="rounded-xl border-2 border-[#14121B] bg-[#FAF7F0] p-4 space-y-1"
+                    >
+                      <div className="flex items-center justify-between">
+                        <Badge variant={ab.variant === "B" ? "violet" : "cobalt"}>
+                          Variant {ab.variant}
+                        </Badge>
+                        <span className="font-mono text-sm font-extrabold text-[#055C42]">
+                          {ab.reply_rate_pct}% reply rate
+                        </span>
+                      </div>
+                      <div className="pt-1 text-xs font-semibold text-[#4D4A5E]">
+                        {ab.sent} sent &middot; {ab.replied} replied / booked
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
 
           <Card>
             <CardHeader>
@@ -778,8 +970,26 @@ function DraftEditorCard({
           <span className="text-[#4D4A5E]">&middot; {draft.company_name}</span>
           <span className="ml-2 font-mono text-[11px] text-[#635F75]">via {draft.from_email}</span>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <Badge variant="cobalt">Step {draft.step_number}</Badge>
+          {draft.variant_label && (
+            <Badge variant={draft.variant_label === "B" ? "violet" : "slate"}>
+              Var {draft.variant_label}
+            </Badge>
+          )}
+          {typeof draft.qa_score === "number" && (
+            <Badge
+              variant={
+                draft.qa_score >= 85
+                  ? "emerald"
+                  : draft.qa_score >= 70
+                  ? "amber"
+                  : "rose"
+              }
+            >
+              QA {draft.qa_score}/100
+            </Badge>
+          )}
           <Badge
             variant={
               draft.status === "SENT"
@@ -827,6 +1037,12 @@ function DraftEditorCard({
             <span className="inline-flex items-center gap-1 text-[#D8310E] font-bold">
               <AlertTriangle className="h-3.5 w-3.5" />
               Spam words: {draft.spam_warnings.join(", ")}
+            </span>
+          )}
+          {(draft.qa_warnings || []).filter((w: string) => !String(w).toLowerCase().includes("spam")).length > 0 && (
+            <span className="inline-flex items-center gap-1 text-[#9E5300] font-semibold">
+              <AlertTriangle className="h-3.5 w-3.5" />
+              QA: {(draft.qa_warnings || []).filter((w: string) => !String(w).toLowerCase().includes("spam")).slice(0, 2).join(" · ")}
             </span>
           )}
         </div>

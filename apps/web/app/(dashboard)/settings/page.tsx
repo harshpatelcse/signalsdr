@@ -1,7 +1,22 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Ban, CheckCircle2, Copy, KeyRound, Loader2, Lock, RefreshCw, Shield, Trash2, Webhook } from "lucide-react";
+import {
+  Ban,
+  BellRing,
+  Calendar,
+  CheckCircle2,
+  Copy,
+  Eye,
+  KeyRound,
+  Loader2,
+  Lock,
+  Plus,
+  RefreshCw,
+  Shield,
+  Trash2,
+  Webhook,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -28,12 +43,25 @@ export default function SettingsPage() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [updatingPw, setUpdatingPw] = useState(false);
+  const [outboundWebhooks, setOutboundWebhooks] = useState<Array<{ type: string; url: string; events?: string[]; enabled?: boolean }>>([]);
+  const [newHookType, setNewHookType] = useState<"slack" | "discord" | "telegram" | "custom">("slack");
+  const [newHookUrl, setNewHookUrl] = useState("");
+  const [calBookingUrl, setCalBookingUrl] = useState("");
+  const [savingHooks, setSavingHooks] = useState(false);
+  const [testingHooks, setTestingHooks] = useState(false);
+  const [visitors, setVisitors] = useState<any[]>([]);
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
 
   async function loadOverview() {
-    const res = await apiRequest<any>("/api/v1/settings/overview");
+    const [res, visRes] = await Promise.all([
+      apiRequest<any>("/api/v1/settings/overview"),
+      apiRequest<{ visitors: any[] }>("/api/v1/tools/visitors").catch(() => ({ visitors: [] })),
+    ]);
     setOverview(res);
+    setOutboundWebhooks(Array.isArray(res?.outbound_webhooks) ? res.outbound_webhooks : []);
+    setCalBookingUrl(res?.cal_booking_url || "");
+    setVisitors(visRes?.visitors || []);
   }
 
   useEffect(() => {
@@ -119,7 +147,54 @@ export default function SettingsPage() {
     }
   }
 
+  async function handleSaveWebhooksAndCalendar(nextHooks = outboundWebhooks, nextCalUrl = calBookingUrl) {
+    setSavingHooks(true);
+    setError("");
+    setFeedback("");
+    try {
+      await apiRequest("/api/v1/settings/webhooks", {
+        method: "PUT",
+        body: JSON.stringify({
+          outbound_webhooks: nextHooks.map((h) => ({
+            type: h.type || "slack",
+            url: h.url,
+            events: h.events || ["reply.interested", "meeting.booked", "inbox.paused", "visitor.detected"],
+            enabled: h.enabled !== false,
+          })),
+          cal_booking_url: nextCalUrl,
+        }),
+      });
+      setFeedback("Outbound webhooks and Cal.com booking automation settings saved.");
+      await loadOverview();
+    } catch (err: any) {
+      setError(err.message || "Failed to save webhooks or calendar settings.");
+    } finally {
+      setSavingHooks(false);
+    }
+  }
+
+  async function handleTestWebhooks() {
+    setTestingHooks(true);
+    setError("");
+    setFeedback("");
+    try {
+      const res = await apiRequest<{ delivered: number; configured: number }>("/api/v1/settings/webhooks/test", {
+        method: "POST",
+      });
+      setFeedback(`Delivered ${res.delivered} of ${res.configured} outbound webhook test alert(s).`);
+    } catch (err: any) {
+      setError(err.message || "Webhook test failed.");
+    } finally {
+      setTestingHooks(false);
+    }
+  }
+
   const fullWebhookUrl = overview?.webhook_path ? getPublicWebhookUrl(overview.webhook_path) : "";
+  const calWebhookUrl = overview?.cal_webhook_path ? getPublicWebhookUrl(overview.cal_webhook_path) : "";
+  const visitorPixelEndpoint = getPublicWebhookUrl("/api/v1/tools/visitor-pixel");
+  const visitorSnippet = overview?.visitor_pixel_token
+    ? `<script>fetch("${visitorPixelEndpoint}",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:"${overview.visitor_pixel_token}",page_path:location.pathname,referrer:document.referrer})});</script>`
+    : "";
 
   return (
     <div className="space-y-8">
@@ -237,6 +312,227 @@ export default function SettingsPage() {
                 {updatingPw ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Update Password"}
               </Button>
             </form>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Outbound Webhooks (Slack/Discord/Telegram), Cal.com Auto-Stop & Website Visitor Pixel */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <Card className="lg:col-span-7">
+          <CardHeader>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle className="flex items-center gap-2">
+                <span className="inline-flex rounded-lg border-2 border-[#14121B] bg-[#FFD22B] p-1.5 text-[#14121B]">
+                  <BellRing className="h-4 w-4" strokeWidth={2} />
+                </span>
+                Slack, Discord, Telegram &amp; Cal.com Automation
+              </CardTitle>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={handleTestWebhooks}
+                disabled={testingHooks || outboundWebhooks.length === 0}
+              >
+                {testingHooks ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Send Test Alert"}
+              </Button>
+            </div>
+            <CardDescription>
+              Fire instant alerts on positive replies, Cal.com bookings, inbox pauses, or corporate website visits. Zero-cost webhooks.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="space-y-2 rounded-2xl border-2 border-[#14121B]/15 bg-[#FAF7F0] p-3.5">
+              <label className="text-xs font-extrabold text-[#14121B] inline-flex items-center gap-1.5">
+                <Calendar className="h-3.5 w-3.5 text-[#4B2BFF]" />
+                Default Cal.com Booking Link (Auto-stops sequence when prospect books)
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <Input
+                  placeholder="https://cal.com/your-name/15min"
+                  value={calBookingUrl}
+                  onChange={(e) => setCalBookingUrl(e.target.value)}
+                  className="bg-white"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={savingHooks}
+                  onClick={() => handleSaveWebhooksAndCalendar(outboundWebhooks, calBookingUrl)}
+                >
+                  {savingHooks ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Save All"}
+                </Button>
+              </div>
+              {calWebhookUrl && (
+                <div className="mt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-[#14121B]/20 bg-white px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold text-[#14121B]">Cal.com Webhook Receiver URL</p>
+                    <p className="truncate font-mono text-[10px] text-[#4D4A5E]">{calWebhookUrl}</p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(calWebhookUrl);
+                      setFeedback("Copied Cal.com webhook URL to clipboard.");
+                    }}
+                  >
+                    <Copy className="h-3 w-3" />
+                    Copy
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2.5">
+              <label className="text-xs font-extrabold uppercase tracking-wider text-[#4D4A5E]">
+                Outbound Webhook Endpoints ({outboundWebhooks.length})
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <select
+                  aria-label="Webhook channel type"
+                  value={newHookType}
+                  onChange={(e) => setNewHookType(e.target.value as any)}
+                  className="h-10 rounded-xl border-2 border-[#14121B]/80 bg-white px-3 text-sm font-semibold text-[#14121B]"
+                >
+                  <option value="slack">Slack Webhook</option>
+                  <option value="discord">Discord Webhook</option>
+                  <option value="telegram">Telegram Bot URL</option>
+                  <option value="custom">Custom JSON Webhook</option>
+                </select>
+                <Input
+                  placeholder="https://hooks.slack.com/services/..."
+                  value={newHookUrl}
+                  onChange={(e) => setNewHookUrl(e.target.value)}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={savingHooks || newHookUrl.trim().length < 8}
+                  onClick={async () => {
+                    const next = [
+                      ...outboundWebhooks,
+                      {
+                        type: newHookType,
+                        url: newHookUrl.trim(),
+                        events: ["reply.interested", "meeting.booked", "inbox.paused", "visitor.detected"],
+                        enabled: true,
+                      },
+                    ];
+                    setOutboundWebhooks(next);
+                    setNewHookUrl("");
+                    await handleSaveWebhooksAndCalendar(next, calBookingUrl);
+                  }}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add
+                </Button>
+              </div>
+
+              {outboundWebhooks.length === 0 ? (
+                <p className="text-xs font-medium text-[#635F75]">
+                  No outbound webhooks added yet. Connect a free Slack or Discord incoming webhook URL above.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {outboundWebhooks.map((hook, idx) => (
+                    <div
+                      key={`${hook.type}-${idx}`}
+                      className="flex items-center justify-between gap-2 rounded-xl border-2 border-[#14121B]/15 bg-[#FAF7F0] px-3 py-2 text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Badge variant="cobalt" className="uppercase">{hook.type}</Badge>
+                        <span className="truncate font-mono text-[11px] text-[#14121B]">{hook.url}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const next = outboundWebhooks.filter((_, i) => i !== idx);
+                          setOutboundWebhooks(next);
+                          await handleSaveWebhooksAndCalendar(next, calBookingUrl);
+                        }}
+                        className="rounded-lg p-1 text-[#635F75] hover:bg-[#FFF0F3] hover:text-[#BE123C] cursor-pointer"
+                        aria-label="Remove webhook"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="lg:col-span-5">
+          <CardHeader>
+            <div className="flex items-center justify-between gap-2">
+              <CardTitle className="flex items-center gap-2">
+                <span className="inline-flex rounded-lg border-2 border-[#14121B] bg-[#E2FCEF] p-1.5 text-[#055C42]">
+                  <Eye className="h-4 w-4" strokeWidth={2} />
+                </span>
+                Website Visitor Pixel (Free ASN)
+              </CardTitle>
+              <Button type="button" size="sm" variant="outline" onClick={() => loadOverview()}>
+                <RefreshCw className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+            <CardDescription>
+              De-anonymize corporate rDNS/ASN traffic on your pricing or docs page while filtering residential ISPs &amp; bots.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {visitorSnippet && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase text-[#4D4A5E]">1-Line Embed Script</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(visitorSnippet);
+                      setFeedback("Copied Website Visitor Pixel snippet to clipboard.");
+                    }}
+                  >
+                    <Copy className="h-3 w-3" />
+                    Copy Script
+                  </Button>
+                </div>
+                <pre className="max-h-24 overflow-x-auto rounded-xl border-2 border-[#14121B]/20 bg-[#FAF7F0] p-2.5 font-mono text-[10px] text-[#14121B]">
+                  {visitorSnippet}
+                </pre>
+              </div>
+            )}
+
+            <div className="space-y-1.5 pt-1">
+              <span className="text-[11px] font-bold uppercase text-[#4D4A5E]">
+                Recent Corporate Visitors ({visitors.length})
+              </span>
+              {visitors.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-[#14121B]/20 bg-[#FAF7F0] p-3 text-xs text-[#635F75]">
+                  No corporate visits recorded yet. Paste the 1-line script on your marketing site.
+                </p>
+              ) : (
+                <div className="max-h-48 overflow-y-auto divide-y divide-[#14121B]/10 rounded-xl border-2 border-[#14121B]/15 bg-[#FAF7F0] px-3">
+                  {visitors.slice(0, 12).map((v) => (
+                    <div key={v.id} className="py-2 text-xs flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-bold text-[#14121B] truncate">
+                          {v.company_name || v.domain || "Corporate Visitor"}
+                        </p>
+                        <p className="font-mono text-[10px] text-[#4D4A5E] truncate">
+                          {v.page_path} {v.country ? `· ${v.country}` : ""}
+                        </p>
+                      </div>
+                      {v.domain && <Badge variant="emerald">{v.domain}</Badge>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </CardContent>
         </Card>
       </div>

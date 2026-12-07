@@ -14,7 +14,7 @@ from app.core.config import get_settings
 from app.core.database import apply_migrations_if_needed, close_db_pool, get_pool, init_db_pool
 from app.core.rate_limit import rate_limit_middleware
 from app.core.redis_client import close_redis, get_redis, init_redis
-from app.routers import auth, campaigns, context, inboxes, leads, replies, settings as settings_router, webhooks
+from app.routers import auth, campaigns, context, inboxes, leads, replies, settings as settings_router, tools, webhooks
 from app.workers.embedded import start_embedded_workers, stop_embedded_workers
 
 
@@ -34,9 +34,9 @@ async def _render_keepalive_loop(public_url: str, interval_seconds: int = 480) -
 async def lifespan(app: FastAPI):
     cfg = get_settings()
     await init_db_pool()
-    migrations_path = Path(__file__).resolve().parent.parent / "migrations" / "001_initial_schema.sql"
-    if migrations_path.exists():
-        await apply_migrations_if_needed(str(migrations_path))
+    migrations_dir = Path(__file__).resolve().parent.parent / "migrations"
+    if migrations_dir.exists():
+        await apply_migrations_if_needed(str(migrations_dir))
     redis_ok = False
     try:
         await init_redis()
@@ -95,6 +95,7 @@ def create_app() -> FastAPI:
     app.include_router(leads.router, prefix=cfg.API_V1_PREFIX)
     app.include_router(replies.router, prefix=cfg.API_V1_PREFIX)
     app.include_router(settings_router.router, prefix=cfg.API_V1_PREFIX)
+    app.include_router(tools.router, prefix=cfg.API_V1_PREFIX)
     app.include_router(webhooks.router, prefix=cfg.API_V1_PREFIX)
 
     @app.exception_handler(Exception)

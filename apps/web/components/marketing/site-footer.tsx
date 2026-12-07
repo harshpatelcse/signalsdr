@@ -79,31 +79,31 @@ export function SiteFooter() {
             </div>
 
             <div>
-              <h4 className="font-display font-bold text-[#14121B]">Guides</h4>
+              <h4 className="font-display font-bold text-[#14121B]">Free Tools</h4>
               <ul className="mt-3 space-y-2.5 text-[#4D4A5E]">
                 <li>
-                  <Link href="/guides" className="hover:text-[#D8310E] font-medium">
-                    All Playbooks
+                  <Link href="/dns-checker" className="hover:text-[#D8310E] font-medium">
+                    DNS Shield Checker
                   </Link>
                 </li>
                 <li>
-                  <Link href="/guides/how-it-works" className="hover:text-[#D8310E] font-medium">
-                    Pipeline Guide
+                  <Link href="/email-grader" className="hover:text-[#D8310E] font-medium">
+                    Cold Email Grader
                   </Link>
                 </li>
                 <li>
-                  <Link href="/guides/prompt-studio" className="hover:text-[#D8310E] font-medium">
-                    Prompt Guide
+                  <Link href="/permutator" className="hover:text-[#D8310E] font-medium">
+                    Email Permutator
                   </Link>
                 </li>
                 <li>
-                  <Link href="/guides/dns-checker" className="hover:text-[#D8310E] font-medium">
-                    DNS Setup Guide
+                  <Link href="/signal-radar" className="hover:text-[#D8310E] font-medium">
+                    Signal Radar
                   </Link>
                 </li>
                 <li>
-                  <Link href="/guides/icp-interview" className="hover:text-[#D8310E] font-medium">
-                    ICP Lock Guide
+                  <Link href="/roi-calculator" className="hover:text-[#D8310E] font-medium">
+                    ROI Calculator
                   </Link>
                 </li>
               </ul>

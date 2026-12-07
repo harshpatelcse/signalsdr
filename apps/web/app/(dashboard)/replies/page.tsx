@@ -166,17 +166,22 @@ export default function UnifiedRepliesPage() {
                   <span className="font-bold text-sm text-[#14121B] truncate">
                     {r.lead_name}
                   </span>
-                  <Badge
-                    variant={
-                      r.classification === "REPLY"
-                        ? "emerald"
-                        : r.classification === "OOO"
-                        ? "amber"
-                        : "rose"
-                    }
-                  >
-                    {r.classification}
-                  </Badge>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {r.intent_label && r.intent_label !== r.classification && (
+                      <Badge variant="cobalt">{r.intent_label}</Badge>
+                    )}
+                    <Badge
+                      variant={
+                        r.classification === "REPLY"
+                          ? "emerald"
+                          : r.classification === "OOO"
+                          ? "amber"
+                          : "rose"
+                      }
+                    >
+                      {r.classification}
+                    </Badge>
+                  </div>
                 </div>
                 <p className="mt-0.5 text-xs font-medium text-[#4D4A5E] truncate">
                   {r.company_name} &middot; {r.campaign_name}
@@ -200,7 +205,18 @@ export default function UnifiedRepliesPage() {
                       <span className="font-mono font-bold text-[#14121B]">{activeReply.inbox_email}</span>
                     </p>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {activeReply.intent_label && (
+                      <Badge variant="cobalt">Intent: {activeReply.intent_label}</Badge>
+                    )}
+                    {activeReply.ooo_return_at && (
+                      <Badge variant="amber">
+                        Auto-Resume: {new Date(activeReply.ooo_return_at).toLocaleDateString()}
+                      </Badge>
+                    )}
+                    {activeReply.referral_email && (
+                      <Badge variant="violet">Referral: {activeReply.referral_email}</Badge>
+                    )}
                     <Badge variant="emerald">
                       <MailCheck className="h-3 w-3" />
                       Sequence: {activeReply.sequence_status}

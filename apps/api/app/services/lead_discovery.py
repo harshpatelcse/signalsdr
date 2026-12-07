@@ -13,8 +13,14 @@ from bs4 import BeautifulSoup
 
 from app.core.config import get_settings
 from app.services.llm_router import complete_json
-from app.services.scraper import micro_enrich_company_website
-from app.services.verifier import lookup_mx_hosts
+from app.services.scraper import infer_timezone_from_domain_and_text, micro_enrich_company_website
+from app.services.signals import compute_icp_fit_score, run_company_signal_radar
+from app.services.verifier import (
+    classify_email_role,
+    generate_email_permutations,
+    lookup_mx_hosts,
+    verify_email_address,
+)
 
 
 def parse_csv_leads(csv_bytes: bytes, column_mapping: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
@@ -317,39 +323,55 @@ async def _discover_hn_companies(query_spec: Dict[str, Any], limit: int = 4) -> 
     return out
 
 
-async def _discover_clearbit_companies(query_spec: Dict[str, Any], limit: int = 3) -> List[Dict[str, Any]]:
-    """Zero-key B2B company domain lookup via Clearbit public autocomplete endpoint."""
-    terms = (query_spec.get("keywords") or query_spec.get("industries") or ["software"])[:2]
+async def _discover_osm_local_companies(query_spec: Dict[str, Any], limit: int = 3) -> List[Dict[str, Any]]:
+    """Zero-key regional/local B2B business discovery via OpenStreetMap Overpass API."""
+    geos = [str(g).lower() for g in (query_spec.get("geographies") or [])]
+    inds = " ".join(str(i).lower() for i in (query_spec.get("industries") or []))
+    # Activate primarily when local SMB/service keywords or regional cities appear
+    local_triggers = ("agency", "clinic", "dental", "medical", "logistics", "real estate", "law", "consulting", "retail", "restaurant", "studio")
+    if not any(k in inds for k in local_triggers):
+        return []
+
+    bbox = "37.70,-122.52,37.82,-122.36"
+    if any("london" in g or "uk" in g for g in geos):
+        bbox = "51.48,-0.18,51.55,-0.05"
+    elif any("new york" in g or "nyc" in g for g in geos):
+        bbox = "40.70,-74.02,40.78,-73.93"
+    elif any("india" in g or "bengaluru" in g or "bangalore" in g or "mumbai" in g for g in geos):
+        bbox = "12.90,77.52,13.02,77.68"
+
+    q = f'[out:json][timeout:6];(node["website"]["name"]({bbox});way["website"]["name"]({bbox}););out body {min(limit + 5, 10)};'
     out: List[Dict[str, Any]] = []
     seen: Set[str] = set()
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            for term in terms:
-                resp = await client.get(
-                    "https://autocomplete.clearbit.com/v1/companies/suggest",
-                    params={"query": str(term)[:50]},
-                )
-                if resp.status_code != 200:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            resp = await client.post("https://overpass-api.de/api/interpreter", data={"data": q})
+            if resp.status_code != 200:
+                return []
+            for el in resp.json().get("elements") or []:
+                tags = el.get("tags") or {}
+                site = str(tags.get("website") or tags.get("contact:website") or "").strip()
+                name = str(tags.get("name") or "").strip()
+                if not site.startswith("http") or not name:
                     continue
-                for item in resp.json() or []:
-                    dom = str(item.get("domain") or "").strip().lower().lstrip("www.")
-                    name = str(item.get("name") or "").strip()
-                    if not dom or "." not in dom or dom in seen:
-                        continue
-                    seen.add(dom)
-                    out.append(
-                        {
-                            "company_name": name or dom.split(".")[0].capitalize(),
-                            "domain": dom,
-                            "target_job_title": (query_spec.get("titles") or ["Head of Growth"])[0],
-                            "match_reason": f"Matched B2B company directory profile ({name or dom}) for '{term}'.",
-                            "from_ai": True,
-                        }
-                    )
-                    if len(out) >= limit:
-                        return out
+                dom = urlparse(site).netloc.lower().lstrip("www.")
+                if not dom or "." not in dom or dom in seen:
+                    continue
+                seen.add(dom)
+                out.append(
+                    {
+                        "company_name": name,
+                        "domain": dom,
+                        "target_job_title": (query_spec.get("titles") or ["Founder"])[0],
+                        "match_reason": f"Local/regional B2B business discovered via OpenStreetMap ({name}).",
+                        "known_email": str(tags.get("email") or tags.get("contact:email") or "").strip().lower(),
+                        "from_ai": True,
+                    }
+                )
+                if len(out) >= limit:
+                    break
     except Exception:
-        return out
+        return []
     return out
 
 
@@ -645,7 +667,10 @@ async def discover_leads_hybrid(
             gh_task = _discover_github_companies(query_spec, limit=3)
             hn_task = _discover_hn_companies(query_spec, limit=3)
             cb_task = _discover_clearbit_companies(query_spec, limit=3)
-            ai_res, gh_res, hn_res, cb_res = await asyncio.gather(ai_task, gh_task, hn_task, cb_task)
+            osm_task = _discover_osm_local_companies(query_spec, limit=2)
+            ai_res, gh_res, hn_res, cb_res, osm_res = await asyncio.gather(
+                ai_task, gh_task, hn_task, cb_task, osm_task
+            )
             if ai_res:
                 ai_companies.extend(ai_res)
                 sources_used.append("ai_problem_match")
@@ -658,6 +683,9 @@ async def discover_leads_hybrid(
             if cb_res:
                 ai_companies.extend(cb_res)
                 sources_used.append("clearbit_public")
+            if osm_res:
+                ai_companies.extend(osm_res)
+                sources_used.append("osm_overpass")
 
         web_leads = await _open_source_web_discovery(
             query_spec=query_spec,
@@ -670,7 +698,7 @@ async def discover_leads_hybrid(
             collected.extend(web_leads)
             sources_used.append("hunter+web_discovery" if hunter_key else "web_discovery")
 
-    # Deduplicate & micro-enrich top leads
+    # Deduplicate & micro-enrich top leads + live Signal Radar & Evidence Ledger
     deduped: List[Dict[str, Any]] = []
     seen: Set[str] = set()
     for item in collected:
@@ -681,18 +709,71 @@ async def discover_leads_hybrid(
         deduped.append(item)
 
     enrich_sem = asyncio.Semaphore(3)
+    radar_cache: Dict[str, Dict[str, Any]] = {}
 
     async def _enrich(lead: Dict[str, Any]) -> Dict[str, Any]:
-        site = lead.get("company_website")
+        site = lead.get("company_website") or ""
+        dom = urlparse(site).netloc.lower().lstrip("www.") if site.startswith("http") else ""
         async with enrich_sem:
             enr = await micro_enrich_company_website(site) if site else {}
+            raw_html = enr.pop("raw_html_head", "") if isinstance(enr, dict) else ""
+            if dom:
+                if dom not in radar_cache:
+                    radar_cache[dom] = await run_company_signal_radar(
+                        dom, company_name=lead.get("company_name") or "", html=raw_html, include_aeo=True
+                    )
+                radar = radar_cache[dom]
+            else:
+                radar = {}
+
         if lead.get("match_reason"):
             enr["match_reason"] = lead["match_reason"]
+        if radar.get("hiring_signal"):
+            enr["hiring_signal"] = radar["hiring_signal"]
+        if radar.get("aeo_finding"):
+            enr["aeo_finding"] = radar["aeo_finding"]
+        if radar.get("signals_summary"):
+            existing_sig = enr.get("signals_summary") or ""
+            enr["signals_summary"] = "; ".join(s for s in (radar["signals_summary"], existing_sig) if s)[:500]
+        if radar.get("ats"):
+            enr["ats"] = radar["ats"]
+        if radar.get("aeo"):
+            enr["aeo"] = radar["aeo"]
+
+        evidence = list(radar.get("evidence_ledger") or [])
+        if lead.get("match_reason"):
+            evidence.append(
+                {
+                    "category": "icp_match",
+                    "claim": lead["match_reason"],
+                    "source_url": site or f"https://{dom}" if dom else "",
+                    "confidence": "MEDIUM",
+                }
+            )
+        if enr.get("tech_stack"):
+            evidence.append(
+                {
+                    "category": "tech_stack",
+                    "claim": f"Detected stack: {', '.join(enr['tech_stack'][:6])}",
+                    "source_url": site,
+                    "confidence": "HIGH",
+                }
+            )
+
         lead["enrichment_data"] = enr
+        lead["evidence_ledger"] = evidence[:8]
+        lead["lead_timezone"] = enr.get("inferred_timezone") or infer_timezone_from_domain_and_text(dom, "")
+        lead["icp_fit_score"] = compute_icp_fit_score(
+            icp_blueprint,
+            {"company_name": lead.get("company_name"), "match_reason": lead.get("match_reason"), "company_summary": enr.get("company_summary")},
+            {**enr, **radar},
+            verification_confidence=75 if not classify_email_role(lead["email"])["is_role"] else 50,
+        )
         return lead
 
     if deduped:
         deduped = list(await asyncio.gather(*[_enrich(l) for l in deduped[:limit]]))
+        deduped.sort(key=lambda x: int(x.get("icp_fit_score") or 0), reverse=True)
 
     return {
         "query_spec": query_spec,

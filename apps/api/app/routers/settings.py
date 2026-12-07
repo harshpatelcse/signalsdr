@@ -12,8 +12,21 @@ from app.core.database import get_db_connection
 from app.core.redis_client import close_circuit
 from app.core.security import AuthContext, create_webhook_token, get_current_auth
 from app.services.llm_router import DEFAULT_PROVIDER_ORDER, get_llm_health_snapshot
+from app.services.outbound_webhooks import dispatch_workspace_webhooks
 
 router = APIRouter(prefix="/settings", tags=["Settings, BYOK & Suppression"])
+
+
+class OutboundWebhookEntry(BaseModel):
+    type: str = Field(default="slack", pattern="^(slack|discord|telegram|custom)$")
+    url: str = Field(min_length=8, max_length=600)
+    events: List[str] = Field(default_factory=lambda: ["reply.interested", "meeting.booked", "inbox.paused"])
+    enabled: bool = True
+
+
+class UpdateWebhooksAndCalendarRequest(BaseModel):
+    outbound_webhooks: Optional[List[OutboundWebhookEntry]] = None
+    cal_booking_url: Optional[str] = Field(default=None, max_length=400)
 
 
 class UpdateByokRequest(BaseModel):
@@ -37,7 +50,7 @@ class AddSuppressionRequest(BaseModel):
 async def get_settings_overview(auth: AuthContext = Depends(get_current_auth)):
     async with get_db_connection(auth.workspace_id) as conn:
         ws = await conn.fetchrow(
-            "SELECT id, name, plan_tier, byok_keys_encrypted FROM workspaces WHERE id = $1::uuid",
+            "SELECT id, name, plan_tier, byok_keys_encrypted, outbound_webhooks, cal_booking_url FROM workspaces WHERE id = $1::uuid",
             auth.workspace_id,
         )
         sup = await conn.fetch(
@@ -63,6 +76,9 @@ async def get_settings_overview(auth: AuthContext = Depends(get_current_auth)):
     cfg = get_settings()
     webhook_token = create_webhook_token(auth.workspace_id)
     webhook_path = f"{cfg.API_V1_PREFIX}/webhooks/email-events?token={webhook_token}"
+    cal_webhook_path = f"{cfg.API_V1_PREFIX}/webhooks/calcom?token={webhook_token}"
+    raw_outbound_hooks = ws["outbound_webhooks"] if ws and "outbound_webhooks" in ws and ws["outbound_webhooks"] else []
+    outbound_webhooks = json.loads(raw_outbound_hooks) if isinstance(raw_outbound_hooks, str) else list(raw_outbound_hooks)
     decrypted = vault.decrypt_dict(ws["byok_keys_encrypted"]) if ws and ws["byok_keys_encrypted"] else {}
     masked = {k: mask_secret(v) for k, v in decrypted.items() if v}
     llm_health = await get_llm_health_snapshot(decrypted)
@@ -77,6 +93,10 @@ async def get_settings_overview(auth: AuthContext = Depends(get_current_auth)):
             "daily_send_cap": max(int(usage["inbox_daily_cap"] or 0), 30),
         },
         "webhook_path": webhook_path,
+        "cal_webhook_path": cal_webhook_path,
+        "visitor_pixel_token": webhook_token,
+        "cal_booking_url": (ws["cal_booking_url"] if ws and "cal_booking_url" in ws else "") or "",
+        "outbound_webhooks": outbound_webhooks,
         "byok_masked": masked,
         "llm_health": llm_health,
         "suppression_list": [
@@ -218,3 +238,44 @@ async def get_job_status(job_id: str, auth: AuthContext = Depends(get_current_au
         "result_meta": json.loads(job["result_meta"]) if isinstance(job["result_meta"], str) else (job["result_meta"] or {}),
         "error_message": job["error_message"],
     }
+
+
+@router.put("/webhooks")
+async def update_webhooks_and_calendar(
+    payload: UpdateWebhooksAndCalendarRequest,
+    auth: AuthContext = Depends(get_current_auth),
+):
+    async with get_db_connection(auth.workspace_id) as conn:
+        if payload.outbound_webhooks is not None:
+            serialized = json.dumps([w.model_dump() for w in payload.outbound_webhooks])
+            await conn.execute(
+                "UPDATE workspaces SET outbound_webhooks = $2::jsonb WHERE id = $1::uuid",
+                auth.workspace_id,
+                serialized,
+            )
+        if payload.cal_booking_url is not None:
+            await conn.execute(
+                "UPDATE workspaces SET cal_booking_url = $2 WHERE id = $1::uuid",
+                auth.workspace_id,
+                payload.cal_booking_url.strip(),
+            )
+    return {"status": "saved"}
+
+
+@router.post("/webhooks/test")
+async def test_outbound_webhooks(auth: AuthContext = Depends(get_current_auth)):
+    async with get_db_connection(auth.workspace_id) as conn:
+        ws = await conn.fetchrow("SELECT outbound_webhooks FROM workspaces WHERE id = $1::uuid", auth.workspace_id)
+    raw_hooks = ws["outbound_webhooks"] if ws and ws["outbound_webhooks"] else []
+    hooks = json.loads(raw_hooks) if isinstance(raw_hooks, str) else list(raw_hooks)
+    if not hooks:
+        raise HTTPException(status_code=400, detail="Add at least one Slack, Discord, or custom webhook first.")
+    sent = await dispatch_workspace_webhooks(
+        hooks,
+        "reply.interested",
+        {
+            "title": "Test Alert from SignalSDR",
+            "detail": "Your Slack/Discord/Webhook channel is connected and ready for real-time positive reply & Cal.com booking alerts.",
+        },
+    )
+    return {"delivered": sent, "configured": len(hooks)}

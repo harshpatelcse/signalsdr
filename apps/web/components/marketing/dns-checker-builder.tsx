@@ -271,6 +271,33 @@ export function DnsCheckerBuilder() {
                   );
                 })}
               </div>
+
+              {liveReport?.advanced && (
+                <div className="rounded-2xl border-2 border-[#14121B] bg-[#FAF7F0] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-display text-xs font-extrabold uppercase tracking-wider text-[#14121B]">
+                      DNS Shield v2 · Advanced Posture
+                    </span>
+                    <Badge variant={liveReport.dns_score >= 80 ? "emerald" : "amber"}>
+                      Score: {liveReport.dns_score}/100 · SPF Lookups: {liveReport.details?.spf?.lookups ?? 0}/10
+                    </Badge>
+                  </div>
+                  <div className="flex flex-wrap gap-2 text-xs">
+                    <Badge variant={liveReport.advanced.mta_sts?.status === "PASS" ? "emerald" : "slate"}>
+                      MTA-STS: {liveReport.advanced.mta_sts?.status}
+                    </Badge>
+                    <Badge variant={liveReport.advanced.tls_rpt?.status === "PASS" ? "emerald" : "slate"}>
+                      TLS-RPT: {liveReport.advanced.tls_rpt?.status}
+                    </Badge>
+                    <Badge variant={liveReport.advanced.bimi?.status === "PASS" ? "emerald" : "slate"}>
+                      BIMI: {liveReport.advanced.bimi?.status}
+                    </Badge>
+                    <Badge variant={liveReport.advanced.dnsbl?.listed ? "rose" : "emerald"}>
+                      Spamhaus DBL: {liveReport.advanced.dnsbl?.status}
+                    </Badge>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>

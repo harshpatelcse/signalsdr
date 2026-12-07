@@ -10,6 +10,8 @@ from app.core.config import get_settings
 from app.core.crypto import vault
 from app.core.database import close_db_pool, get_pool, init_db_pool
 from app.core.redis_client import close_redis, init_redis
+from app.services.mailer import classify_reply_intent
+from app.services.outbound_webhooks import dispatch_workspace_webhooks
 
 
 async def worker_startup(ctx: Dict[str, Any]) -> None:
@@ -72,12 +74,13 @@ def compute_next_window_time(
     schedule_window: Dict[str, Any],
     jitter_min_s: int = -90,
     jitter_max_s: int = 120,
+    lead_timezone: Optional[str] = None,
 ) -> datetime:
     """
     Projects a UTC timestamp into the campaign's business-days / business-hours window
-    and applies randomized human-like jitter.
+    (respecting recipient local timezone when available) and applies randomized jitter.
     """
-    tz_name = schedule_window.get("tz") or "UTC"
+    tz_name = (lead_timezone or "").strip() or schedule_window.get("tz") or "UTC"
     try:
         tz = ZoneInfo(tz_name)
     except Exception:
@@ -194,13 +197,24 @@ async def apply_inbound_message_event(
                 if exists:
                     return True
 
+            intent_meta = classify_reply_intent(classification, subject, body_snippet)
+            intent_label = intent_meta["intent_label"]
+            ooo_return_at = intent_meta["ooo_return_at"]
+            referral_email = intent_meta["referral_email"]
+            auto_sentiment = (
+                "POSITIVE"
+                if intent_label in ("INTERESTED", "MEETING_REQUEST", "REFERRAL")
+                else ("NEGATIVE" if intent_label in ("NOT_INTERESTED", "UNSUBSCRIBE", "BOUNCE") else None)
+            )
+
             await conn.execute(
                 """
                 INSERT INTO replies (
                     workspace_id, campaign_id, lead_id, email_account_id,
-                    from_email, subject, body_snippet, imap_message_id, classification
+                    from_email, subject, body_snippet, imap_message_id, classification,
+                    sentiment, intent_label, ooo_return_at, referral_email
                 )
-                VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7, $8, $9)
+                VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                 """,
                 workspace_id,
                 campaign_id,
@@ -211,10 +225,39 @@ async def apply_inbound_message_event(
                 body_snippet[:2000],
                 imap_message_id,
                 classification,
+                auto_sentiment,
+                intent_label,
+                ooo_return_at,
+                referral_email,
             )
 
+            ws_hooks_row = await conn.fetchrow(
+                "SELECT outbound_webhooks FROM workspaces WHERE id = $1::uuid",
+                workspace_id,
+            )
+            ws_webhooks = []
+            if ws_hooks_row and ws_hooks_row["outbound_webhooks"]:
+                raw_wh = ws_hooks_row["outbound_webhooks"]
+                ws_webhooks = json.loads(raw_wh) if isinstance(raw_wh, str) else list(raw_wh)
+
             if classification == "OOO":
-                # Out-of-Office recorded in replies, sequence kept intact
+                # Automatically postpone queued follow-ups until return date + 1 day when parsed
+                if ooo_return_at is not None:
+                    resume_at = ooo_return_at + timedelta(days=1)
+                    await conn.execute(
+                        """
+                        UPDATE outreach_emails
+                        SET scheduled_at = GREATEST(COALESCE(scheduled_at, $2), $2)
+                        WHERE lead_id = $1::uuid AND status = 'QUEUED'
+                        """,
+                        lead_id,
+                        resume_at,
+                    )
+                    await conn.execute(
+                        "UPDATE leads SET snoozed_until = $2 WHERE id = $1::uuid",
+                        lead_id,
+                        resume_at,
+                    )
                 return True
 
             if classification == "BOUNCE":
@@ -305,4 +348,19 @@ async def apply_inbound_message_event(
                 """,
                 lead_id,
             )
-            return True
+
+    if ws_webhooks:
+        ev_name = "reply.interested" if intent_label in ("INTERESTED", "MEETING_REQUEST", "REFERRAL") else "reply.received"
+        await dispatch_workspace_webhooks(
+            ws_webhooks,
+            ev_name,
+            {
+                "title": f"{intent_label}: {from_email}",
+                "detail": f"Subject: {subject}\nSnippet: {body_snippet[:260]}",
+                "lead_id": lead_id,
+                "campaign_id": campaign_id,
+                "intent": intent_label,
+                "referral_email": referral_email,
+            },
+        )
+    return True

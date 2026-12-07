@@ -5,6 +5,7 @@ import email as std_email
 import re
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.message import EmailMessage
 from typing import Any, Dict, List, Optional, Tuple
@@ -88,6 +89,114 @@ def classify_incoming_message(
         return "UNSUBSCRIBE"
 
     return "REPLY"
+
+
+_MONTH_MAP = {
+    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
+    "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
+    "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
+}
+_WEEKDAY_MAP = {
+    "monday": 0, "mon": 0, "tuesday": 1, "tue": 1, "wednesday": 2, "wed": 2,
+    "thursday": 3, "thu": 3, "friday": 4, "fri": 4, "saturday": 5, "sat": 5, "sunday": 6, "sun": 6,
+}
+
+
+def extract_ooo_return_date(body_text: str, now_utc: Optional[datetime] = None) -> Optional[datetime]:
+    """
+    Parses common Out-of-Office return dates ("returning Dec 18", "back on Monday", "until 12/20/2026")
+    so SignalSDR automatically resumes follow-ups right after the prospect returns.
+    """
+    ref = now_utc or datetime.now(timezone.utc)
+    txt = (body_text or "")[:1200].lower()
+
+    # 1. Explicit ISO or numeric date after until/back/return
+    m_iso = re.search(r"(?:until|back|return(?:ing)?|through|thru|on)\s+(\d{4})-(\d{1,2})-(\d{1,2})", txt)
+    if m_iso:
+        try:
+            return datetime(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3)), 9, 0, tzinfo=timezone.utc)
+        except ValueError:
+            pass
+
+    m_slash = re.search(r"(?:until|back|return(?:ing)?|through|thru|on)\s+(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?", txt)
+    if m_slash:
+        try:
+            m1, d1 = int(m_slash.group(1)), int(m_slash.group(2))
+            yr = int(m_slash.group(3)) if m_slash.group(3) else ref.year
+            if yr < 100:
+                yr += 2000
+            cand = datetime(yr, m1, d1, 9, 0, tzinfo=timezone.utc)
+            if cand < ref and not m_slash.group(3):
+                cand = cand.replace(year=yr + 1)
+            return cand
+        except ValueError:
+            pass
+
+    # 2. Month name + day ("returning Dec 18", "until January 5")
+    month_pat = "|".join(_MONTH_MAP.keys())
+    m_mon = re.search(rf"(?:until|back|return(?:ing)?|through|thru|on)?\s*\b({month_pat})\b\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?(?:,?\s*(\d{{4}}))?", txt)
+    if m_mon:
+        try:
+            mon = _MONTH_MAP[m_mon.group(1)]
+            day = int(m_mon.group(2))
+            yr = int(m_mon.group(3)) if m_mon.group(3) else ref.year
+            cand = datetime(yr, mon, day, 9, 0, tzinfo=timezone.utc)
+            if cand < ref - timedelta(days=1) and not m_mon.group(3):
+                cand = cand.replace(year=yr + 1)
+            return cand
+        except ValueError:
+            pass
+
+    # 3. Weekday ("back on Monday")
+    wd_pat = "|".join(_WEEKDAY_MAP.keys())
+    m_wd = re.search(rf"(?:back|return(?:ing)?|until|on)\s+(?:next\s+)?\b({wd_pat})\b", txt)
+    if m_wd:
+        target_wd = _WEEKDAY_MAP[m_wd.group(1)]
+        delta = (target_wd - ref.weekday()) % 7
+        if delta == 0:
+            delta = 7
+        return (ref + timedelta(days=delta)).replace(hour=9, minute=0, second=0, microsecond=0)
+
+    return None
+
+
+def classify_reply_intent(classification: str, subject: str, body_text: str) -> Dict[str, Any]:
+    """
+    Granular zero-cost intent classification for inbound replies:
+    INTERESTED | MEETING_REQUEST | REFERRAL | TIMING_DEFER | OBJECTION | NOT_INTERESTED | OOO | UNSUBSCRIBE | BOUNCE | GENERAL
+    """
+    if classification in ("OOO", "UNSUBSCRIBE", "BOUNCE"):
+        ooo_dt = extract_ooo_return_date(body_text) if classification == "OOO" else None
+        return {
+            "intent_label": classification,
+            "ooo_return_at": ooo_dt,
+            "referral_email": "",
+        }
+
+    low = f"{subject} {body_text[:1000]}".lower()
+    # Check referral first ("reach out to john@acme.com" / "looping in")
+    emails_in_body = re.findall(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", body_text[:1200])
+    if any(k in low for k in ("right person", "reach out to", "speak with", "looping in", "cc'ing", "forwarding", "handle this", "contact my colleague")) and emails_in_body:
+        return {"intent_label": "REFERRAL", "ooo_return_at": None, "referral_email": emails_in_body[0].lower()}
+
+    if any(k in low for k in ("calendar", "calendly", "cal.com", "schedule", "book a time", "thursday", "tuesday", "next week work", "15 min", "10 min", "call")):
+        if not any(neg in low for neg in ("no thanks", "not interested", "don't need", "pass for now")):
+            return {"intent_label": "MEETING_REQUEST", "ooo_return_at": None, "referral_email": ""}
+
+    if any(k in low for k in ("sounds interesting", "interested", "tell me more", "send more info", "let's chat", "worth a look", "happy to connect", "love to learn")):
+        return {"intent_label": "INTERESTED", "ooo_return_at": None, "referral_email": ""}
+
+    if any(k in low for k in ("next quarter", "q1", "q2", "q3", "q4", "few months", "circle back", "reach back out", "not a priority right now", "later this year")):
+        return {"intent_label": "TIMING_DEFER", "ooo_return_at": None, "referral_email": ""}
+
+    if any(k in low for k in ("too expensive", "no budget", "already use", "already using", "in-house", "competitor")):
+        return {"intent_label": "OBJECTION", "ooo_return_at": None, "referral_email": ""}
+
+    if any(k in low for k in ("not interested", "no thanks", "no thank you", "please pass", "don't need this")):
+        return {"intent_label": "NOT_INTERESTED", "ooo_return_at": None, "referral_email": ""}
+
+    return {"intent_label": "GENERAL", "ooo_return_at": None, "referral_email": ""}
 
 
 def extract_bounced_recipient(body_text: str) -> Optional[str]:
@@ -303,6 +412,158 @@ async def send_gmail_api_email(
         if resp.status_code >= 400:
             raise RuntimeError(f"Gmail API send failed ({resp.status_code}): {resp.text[:250]}")
     return message_id, updated_creds
+
+
+async def _ensure_microsoft_access_token(
+    creds: Dict[str, Any],
+    client_id: str,
+    client_secret: str,
+    tenant_id: str = "common",
+) -> Tuple[str, Dict[str, Any]]:
+    access_token = str(creds.get("access_token") or "")
+    expires_at = float(creds.get("expires_at") or 0)
+    refresh_token = str(creds.get("refresh_token") or "")
+
+    if access_token and time.time() < (expires_at - 60):
+        return access_token, creds
+    if not refresh_token:
+        raise RuntimeError("Missing Microsoft OAuth refresh token; reconnect Outlook/M365 in Connected Emails.")
+    if not client_id or not client_secret:
+        raise RuntimeError("Microsoft OAuth client credentials are not configured on the API server.")
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token",
+            data={
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "refresh_token": refresh_token,
+                "grant_type": "refresh_token",
+                "scope": "offline_access User.Read Mail.Send Mail.Read",
+            },
+        )
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Microsoft OAuth refresh failed ({resp.status_code}): {resp.text[:200]}")
+        tok = resp.json()
+
+    new_token = str(tok.get("access_token") or "")
+    if not new_token:
+        raise RuntimeError("Microsoft OAuth refresh returned no access_token.")
+    updated = {
+        **creds,
+        "access_token": new_token,
+        "refresh_token": str(tok.get("refresh_token") or refresh_token),
+        "expires_at": int(time.time() + int(tok.get("expires_in") or 3500)),
+    }
+    return new_token, updated
+
+
+async def send_microsoft_graph_email(
+    creds: Dict[str, Any],
+    client_id: str,
+    client_secret: str,
+    from_email: str,
+    sender_name: Optional[str],
+    to_email: str,
+    subject: str,
+    body_text: str,
+    unsubscribe_url: str = "",
+    in_reply_to: Optional[str] = None,
+    references: Optional[str] = None,
+    include_unsubscribe_footer: bool = True,
+    tenant_id: str = "common",
+) -> Tuple[str, Dict[str, Any]]:
+    """Sends a compliant plain-text email via Microsoft Graph API using OAuth2."""
+    access_token, updated_creds = await _ensure_microsoft_access_token(creds, client_id, client_secret, tenant_id=tenant_id)
+    domain = from_email.split("@", 1)[1] if "@" in from_email else "outlook.com"
+    message_id = f"<{uuid.uuid4().hex}@{domain}>"
+    body = body_text.rstrip()
+    if include_unsubscribe_footer and unsubscribe_url:
+        body += f"\n\n---\nDon't want these emails? Reply STOP or unsubscribe here: {unsubscribe_url}"
+
+    internet_headers = [{"name": "X-SignalSDR-Message-ID", "value": message_id}]
+    if unsubscribe_url:
+        internet_headers.append({"name": "List-Unsubscribe", "value": f"<{unsubscribe_url}>"})
+        internet_headers.append({"name": "List-Unsubscribe-Post", "value": "List-Unsubscribe=One-Click"})
+    if in_reply_to:
+        internet_headers.append({"name": "In-Reply-To", "value": in_reply_to})
+    if references or in_reply_to:
+        internet_headers.append({"name": "References", "value": references or in_reply_to})
+
+    payload = {
+        "message": {
+            "subject": subject,
+            "body": {"contentType": "Text", "content": body},
+            "toRecipients": [{"emailAddress": {"address": to_email}}],
+            "internetMessageHeaders": internet_headers,
+        },
+        "saveToSentItems": True,
+    }
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(
+            "https://graph.microsoft.com/v1.0/me/sendMail",
+            headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"},
+            json=payload,
+        )
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Microsoft Graph send failed ({resp.status_code}): {resp.text[:250]}")
+    return message_id, updated_creds
+
+
+async def fetch_new_microsoft_graph_messages(
+    creds: Dict[str, Any],
+    client_id: str,
+    client_secret: str,
+    last_synced_uid: int = 0,
+    max_batch: int = 40,
+    tenant_id: str = "common",
+) -> Tuple[int, List[Dict[str, Any]], Dict[str, Any]]:
+    """Polls Microsoft Graph Inbox messages incrementally by Unix timestamp cursor."""
+    access_token, updated_creds = await _ensure_microsoft_access_token(creds, client_id, client_secret, tenant_id=tenant_id)
+    highest_ts = int(last_synced_uid or 0)
+    parsed_messages: List[Dict[str, Any]] = []
+
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.get(
+            "https://graph.microsoft.com/v1.0/me/mailFolders/Inbox/messages",
+            headers={"Authorization": f"Bearer {access_token}", "Prefer": 'outlook.body-content-type="text"'},
+            params={
+                "$top": min(max_batch, 40),
+                "$orderby": "receivedDateTime desc",
+                "$select": "id,subject,from,receivedDateTime,internetMessageId,bodyPreview,body",
+            },
+        )
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Microsoft Graph list failed ({resp.status_code}): {resp.text[:200]}")
+
+        for item in resp.json().get("value") or []:
+            rec_iso = str(item.get("receivedDateTime") or "")
+            try:
+                ts = int(datetime.fromisoformat(rec_iso.replace("Z", "+00:00")).timestamp())
+            except Exception:
+                ts = int(time.time())
+            if ts <= last_synced_uid:
+                continue
+            highest_ts = max(highest_ts, ts)
+            from_addr = str(((item.get("from") or {}).get("emailAddress") or {}).get("address") or "").lower()
+            subj = str(item.get("subject") or "")
+            body_txt = str(((item.get("body") or {}).get("content")) or item.get("bodyPreview") or "")
+            cls = classify_incoming_message(from_addr, subj, body_txt, {})
+            bounced_em = extract_bounced_recipient(body_txt) if cls == "BOUNCE" else None
+            parsed_messages.append(
+                {
+                    "uid": ts,
+                    "from_email": from_addr,
+                    "subject": subj,
+                    "body_snippet": body_txt.strip()[:2000],
+                    "imap_message_id": str(item.get("internetMessageId") or item.get("id") or ""),
+                    "in_reply_to": "",
+                    "references": "",
+                    "classification": cls,
+                    "bounced_email": bounced_em,
+                }
+            )
+    return highest_ts, parsed_messages, updated_creds
 
 
 def _parse_raw_email_bytes(uid: int, raw_bytes: bytes) -> Dict[str, Any]:

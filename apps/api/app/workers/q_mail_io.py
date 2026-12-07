@@ -13,14 +13,18 @@ from app.core.database import get_pool
 from app.core.redis_client import (
     acquire_inbox_lock,
     get_daily_sent_count,
+    get_redis,
     increment_daily_sent_count,
     release_inbox_lock,
 )
 from app.core.security import create_unsubscribe_token
+from app.services.copy_qa import render_spintax
 from app.services.mailer import (
     fetch_new_gmail_api_messages,
     fetch_new_imap_messages,
+    fetch_new_microsoft_graph_messages,
     send_gmail_api_email,
+    send_microsoft_graph_email,
     send_smtp_email,
 )
 from app.workers.shared import (
@@ -49,8 +53,8 @@ async def dispatch_due_emails(ctx: Dict[str, Any]) -> Dict[str, int]:
             """
             SELECT oe.id, oe.workspace_id, oe.campaign_id, oe.lead_id, oe.step_number,
                    oe.email_account_id, oe.subject, oe.body_text,
-                   c.status AS campaign_status, c.schedule_window,
-                   l.email AS lead_email, l.sequence_status,
+                   c.status AS campaign_status, c.schedule_window, COALESCE(c.timezone_aware, true) AS timezone_aware,
+                   l.email AS lead_email, l.sequence_status, COALESCE(l.lead_timezone, '') AS lead_timezone,
                    ea.email AS from_email, ea.sender_name, ea.smtp_host, ea.smtp_port,
                    ea.credentials_encrypted, ea.daily_limit, ea.health_status
             FROM outreach_emails oe
@@ -173,6 +177,8 @@ async def dispatch_due_emails(ctx: Dict[str, Any]) -> Dict[str, int]:
             creds = vault.decrypt_dict(row["credentials_encrypted"])
             unsub_token = create_unsubscribe_token(workspace_id, campaign_id, lead_id, lead_email)
             unsub_url = f"{settings.FRONTEND_URL.rstrip('/')}/unsubscribe/{unsub_token}"
+            final_subject = render_spintax(row["subject"], seed=email_id)
+            final_body = render_spintax(row["body_text"], seed=email_id)
 
             try:
                 if creds.get("auth_type") == "oauth2_google":
@@ -183,11 +189,33 @@ async def dispatch_due_emails(ctx: Dict[str, Any]) -> Dict[str, int]:
                         from_email=row["from_email"],
                         sender_name=row["sender_name"],
                         to_email=lead_email,
-                        subject=row["subject"],
-                        body_text=row["body_text"],
+                        subject=final_subject,
+                        body_text=final_body,
                         unsubscribe_url=unsub_url,
                         in_reply_to=in_reply_to,
                         references=references,
+                    )
+                    if updated_creds != creds:
+                        async with pool.acquire() as conn:
+                            await conn.execute(
+                                "UPDATE email_accounts SET credentials_encrypted = $2 WHERE id = $1::uuid",
+                                inbox_id,
+                                vault.encrypt_dict(updated_creds),
+                            )
+                elif creds.get("auth_type") == "oauth2_microsoft":
+                    smtp_message_id, updated_creds = await send_microsoft_graph_email(
+                        creds=creds,
+                        client_id=settings.MICROSOFT_CLIENT_ID,
+                        client_secret=settings.MICROSOFT_CLIENT_SECRET,
+                        from_email=row["from_email"],
+                        sender_name=row["sender_name"],
+                        to_email=lead_email,
+                        subject=final_subject,
+                        body_text=final_body,
+                        unsubscribe_url=unsub_url,
+                        in_reply_to=in_reply_to,
+                        references=references,
+                        tenant_id=settings.MICROSOFT_TENANT_ID,
                     )
                     if updated_creds != creds:
                         async with pool.acquire() as conn:
@@ -205,8 +233,8 @@ async def dispatch_due_emails(ctx: Dict[str, Any]) -> Dict[str, int]:
                         from_email=row["from_email"],
                         sender_name=row["sender_name"],
                         to_email=lead_email,
-                        subject=row["subject"],
-                        body_text=row["body_text"],
+                        subject=final_subject,
+                        body_text=final_body,
                         unsubscribe_url=unsub_url,
                         in_reply_to=in_reply_to,
                         references=references,
@@ -258,9 +286,11 @@ async def dispatch_due_emails(ctx: Dict[str, Any]) -> Dict[str, int]:
                         )
                         if next_email:
                             delay_days = int(next_email["delay_days"] or 3)
+                            lead_tz = row["lead_timezone"] if row["timezone_aware"] else None
                             next_at = compute_next_window_time(
                                 now_utc + timedelta(days=delay_days),
                                 dict(row["schedule_window"] or {}),
+                                lead_timezone=lead_tz,
                             )
                             await conn.execute(
                                 """
@@ -328,6 +358,22 @@ async def sync_single_inbox(inbox_row: Dict[str, Any]) -> Dict[str, Any]:
             client_secret=settings.GOOGLE_CLIENT_SECRET,
             last_synced_uid=int(inbox_row["last_synced_uid"] or 0),
             max_batch=40,
+        )
+        if updated_creds != creds:
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE email_accounts SET credentials_encrypted = $2 WHERE id = $1::uuid",
+                    inbox_id,
+                    vault.encrypt_dict(updated_creds),
+                )
+    elif creds.get("auth_type") == "oauth2_microsoft":
+        highest_uid, messages, updated_creds = await fetch_new_microsoft_graph_messages(
+            creds=creds,
+            client_id=settings.MICROSOFT_CLIENT_ID,
+            client_secret=settings.MICROSOFT_CLIENT_SECRET,
+            last_synced_uid=int(inbox_row["last_synced_uid"] or 0),
+            max_batch=40,
+            tenant_id=settings.MICROSOFT_TENANT_ID,
         )
         if updated_creds != creds:
             async with pool.acquire() as conn:
@@ -424,6 +470,124 @@ async def poll_active_inboxes(ctx: Dict[str, Any]) -> Dict[str, Any]:
     return {"polled_inboxes": len(inboxes), "matched_events": total_matched, "errors": errors}
 
 
+WARMUP_TOPICS = [
+    ("Quick sync on Q1 roadmap", "Hey, just confirming whether Thursday morning still works to review the sprint doc?"),
+    ("Updated onboarding notes", "Thanks for sending over the draft — made two tiny edits on the timeline tab. Let me know what you think."),
+    ("Re: Weekly metrics snapshot", "Looks solid on my end. Happy to walk through the conversion numbers tomorrow afternoon."),
+    ("Follow-up on partner checklist", "Appreciate the quick turnaround! Checking if the team finalized the vendor list yet."),
+]
+
+
+async def run_warmup_cycle(ctx: Dict[str, Any]) -> Dict[str, int]:
+    """
+    Self-hosted cross-domain email warmup engine (inspired by darkzwarmer):
+    - Only pairs inboxes belonging to the same workspace across DIFFERENT domains.
+    - Follows a 28-day volume ramp (5 -> 35/day).
+    - Never pollutes campaign outreach_emails or leads tables.
+    """
+    import random
+
+    pool = get_pool()
+    settings = get_settings()
+    now_utc = datetime.now(timezone.utc)
+    warmed = 0
+
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT * FROM email_accounts
+            WHERE warmup_enabled = true AND health_status = 'ACTIVE'
+            ORDER BY workspace_id, created_at ASC
+            """
+        )
+
+    by_ws: Dict[str, List[Dict[str, Any]]] = {}
+    for r in rows:
+        by_ws.setdefault(str(r["workspace_id"]), []).append(dict(r))
+
+    for ws_id, acct_list in by_ws.items():
+        if len(acct_list) < 2:
+            continue
+        for sender in acct_list:
+            peers = [p for p in acct_list if str(p["domain"]).lower() != str(sender["domain"]).lower()]
+            if not peers:
+                continue
+            started = sender.get("warmup_started_at") or now_utc
+            days_active = max(1, (now_utc - started).days + 1)
+            daily_target = min(35, 5 + int((days_active / 28) * 30))
+            sender_id = str(sender["id"])
+            used = await get_daily_sent_count(f"warmup:{sender_id}", now_utc)
+            if used >= daily_target:
+                continue
+
+            peer = random.choice(peers)
+            subj, body = random.choice(WARMUP_TOPICS)
+            creds = vault.decrypt_dict(sender["credentials_encrypted"])
+            try:
+                if creds.get("auth_type") == "oauth2_google":
+                    await send_gmail_api_email(
+                        creds=creds,
+                        client_id=settings.GOOGLE_CLIENT_ID,
+                        client_secret=settings.GOOGLE_CLIENT_SECRET,
+                        from_email=sender["email"],
+                        sender_name=sender.get("sender_name"),
+                        to_email=peer["email"],
+                        subject=subj,
+                        body_text=body,
+                        include_unsubscribe_footer=False,
+                    )
+                elif creds.get("auth_type") == "oauth2_microsoft":
+                    await send_microsoft_graph_email(
+                        creds=creds,
+                        client_id=settings.MICROSOFT_CLIENT_ID,
+                        client_secret=settings.MICROSOFT_CLIENT_SECRET,
+                        from_email=sender["email"],
+                        sender_name=sender.get("sender_name"),
+                        to_email=peer["email"],
+                        subject=subj,
+                        body_text=body,
+                        include_unsubscribe_footer=False,
+                        tenant_id=settings.MICROSOFT_TENANT_ID,
+                    )
+                else:
+                    await send_smtp_email(
+                        smtp_host=sender["smtp_host"],
+                        smtp_port=int(sender["smtp_port"]),
+                        username=creds.get("username") or sender["email"],
+                        password=creds.get("password") or "",
+                        from_email=sender["email"],
+                        sender_name=sender.get("sender_name"),
+                        to_email=peer["email"],
+                        subject=subj,
+                        body_text=body,
+                        include_unsubscribe_footer=False,
+                    )
+                await increment_daily_sent_count(f"warmup:{sender_id}", now_utc)
+                async with pool.acquire() as conn:
+                    await conn.execute(
+                        "UPDATE email_accounts SET warmup_day = $2, warmup_started_at = COALESCE(warmup_started_at, now()) WHERE id = $1::uuid",
+                        sender_id,
+                        min(28, days_active),
+                    )
+                warmed += 1
+            except Exception:
+                continue
+
+    return {"warmed_messages": warmed}
+
+
+async def poll_active_inboxes_with_warmup(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    res = await poll_active_inboxes(ctx)
+    try:
+        r = get_redis()
+        if await r.set("warmup:tick:20m", "1", ex=1200, nx=True):
+            warm_res = await run_warmup_cycle(ctx)
+            res["warmup"] = warm_res
+    except Exception:
+        pass
+    return res
+
+
 async def sync_inbox_now_job(ctx: Dict[str, Any], inbox_id: str) -> Dict[str, Any]:
     pool = get_pool()
     async with pool.acquire() as conn:
@@ -435,10 +599,10 @@ async def sync_inbox_now_job(ctx: Dict[str, Any], inbox_id: str) -> Dict[str, An
 
 class WorkerSettings:
     queue_name = "q_mail_io"
-    functions = [dispatch_due_emails, poll_active_inboxes, sync_inbox_now_job]
+    functions = [dispatch_due_emails, poll_active_inboxes, poll_active_inboxes_with_warmup, run_warmup_cycle, sync_inbox_now_job]
     cron_jobs = [
         cron(dispatch_due_emails, second=0, run_at_startup=False),
-        cron(poll_active_inboxes, minute={0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55}, second=15),
+        cron(poll_active_inboxes_with_warmup, minute={0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55}, second=15),
     ]
     on_startup = worker_startup
     on_shutdown = worker_shutdown

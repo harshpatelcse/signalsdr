@@ -83,9 +83,15 @@ async def get_db_connection(workspace_id: str | None = None) -> AsyncGenerator[a
             yield conn
 
 
-async def apply_migrations_if_needed(migrations_sql_path: str) -> None:
+async def apply_migrations_if_needed(migrations_path: str) -> None:
+    from pathlib import Path
+
     pool = get_pool()
-    with open(migrations_sql_path, "r", encoding="utf-8") as f:
-        sql = f.read()
+    target = Path(migrations_path)
+    sql_files = sorted(target.glob("*.sql")) if target.is_dir() else [target]
     async with pool.acquire() as conn:
-        await conn.execute(sql)
+        for sql_file in sql_files:
+            with open(sql_file, "r", encoding="utf-8") as f:
+                sql = f.read()
+            if sql.strip():
+                await conn.execute(sql)

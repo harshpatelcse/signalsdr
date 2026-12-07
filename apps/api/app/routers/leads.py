@@ -65,6 +65,11 @@ async def list_workspace_leads(
                 if isinstance(r["enrichment_data"], str)
                 else (r["enrichment_data"] or {}),
                 "verification_status": r["verification_status"],
+                "verification_confidence": int(r["verification_confidence"]) if "verification_confidence" in r and r["verification_confidence"] is not None else 50,
+                "verification_signals": json.loads(r["verification_signals"]) if ("verification_signals" in r and isinstance(r["verification_signals"], str)) else (r["verification_signals"] if "verification_signals" in r and r["verification_signals"] else {}),
+                "icp_fit_score": int(r["icp_fit_score"]) if "icp_fit_score" in r and r["icp_fit_score"] is not None else 0,
+                "evidence_ledger": json.loads(r["evidence_ledger"]) if ("evidence_ledger" in r and isinstance(r["evidence_ledger"], str)) else (r["evidence_ledger"] if "evidence_ledger" in r and r["evidence_ledger"] else []),
+                "lead_timezone": (r["lead_timezone"] if "lead_timezone" in r else "") or "",
                 "sequence_status": r["sequence_status"],
                 "assigned_inbox_email": r["assigned_inbox_email"],
                 "created_at": r["created_at"].isoformat(),

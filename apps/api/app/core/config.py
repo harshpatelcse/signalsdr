@@ -55,6 +55,12 @@ class Settings(BaseSettings):
     GOOGLE_CLIENT_SECRET: str = ""
     GOOGLE_OAUTH_REDIRECT_URI: str = ""
 
+    # Microsoft 365 / Outlook Graph OAuth2
+    MICROSOFT_CLIENT_ID: str = ""
+    MICROSOFT_CLIENT_SECRET: str = ""
+    MICROSOFT_OAUTH_REDIRECT_URI: str = ""
+    MICROSOFT_TENANT_ID: str = "common"
+
     # Concurrency & Safety Controls
     ENABLE_EMBEDDED_WORKERS: bool = False
     ENABLE_RATE_LIMITING: bool = True

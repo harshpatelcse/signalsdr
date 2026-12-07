@@ -12,6 +12,7 @@ from app.core.crypto import vault
 from app.core.database import get_db_connection
 from app.core.redis_client import get_arq_pool
 from app.core.security import AuthContext, get_current_auth
+from app.services.copy_qa import grade_cold_email
 from app.services.lead_discovery import discover_leads_hybrid, parse_csv_leads
 from app.services.llm_router import (
     AllProvidersExhaustedError,
@@ -75,6 +76,9 @@ class CreateCampaignRequest(BaseModel):
     )
     assigned_inbox_ids: List[str] = Field(default_factory=list)
     sequence_steps: List[SequenceStepInput] = Field(default_factory=list)
+    ab_test_enabled: bool = False
+    ab_variants: List[Dict[str, str]] = Field(default_factory=list)
+    timezone_aware: bool = True
 
 
 class UpdateCampaignRequest(BaseModel):
@@ -85,6 +89,9 @@ class UpdateCampaignRequest(BaseModel):
     schedule_window: Optional[Dict[str, Any]] = None
     assigned_inbox_ids: Optional[List[str]] = None
     sequence_steps: Optional[List[SequenceStepInput]] = None
+    ab_test_enabled: Optional[bool] = None
+    ab_variants: Optional[List[Dict[str, str]]] = None
+    timezone_aware: Optional[bool] = None
 
 
 class DiscoverLeadsRequest(BaseModel):
@@ -117,6 +124,8 @@ class OptimizePromptRequest(BaseModel):
 
 def _serialize_campaign(row: Any, steps: List[Any] | None = None) -> Dict[str, Any]:
     sched = row["schedule_window"]
+    raw_ab = row["ab_variants"] if "ab_variants" in row and row["ab_variants"] else []
+    ab_variants = json.loads(raw_ab) if isinstance(raw_ab, str) else list(raw_ab)
     return {
         "id": str(row["id"]),
         "workspace_id": str(row["workspace_id"]),
@@ -127,6 +136,9 @@ def _serialize_campaign(row: Any, steps: List[Any] | None = None) -> Dict[str, A
         "custom_prompt_template": row["custom_prompt_template"],
         "system_prompt_template": row["system_prompt_template"] or "",
         "assigned_inbox_ids": [str(x) for x in (row["assigned_inbox_ids"] or [])],
+        "ab_test_enabled": bool(row["ab_test_enabled"]) if "ab_test_enabled" in row else False,
+        "ab_variants": ab_variants,
+        "timezone_aware": bool(row["timezone_aware"]) if "timezone_aware" in row else True,
         "sequence_steps": [
             {
                 "id": str(s["id"]),
@@ -194,9 +206,10 @@ async def create_campaign(payload: CreateCampaignRequest, auth: AuthContext = De
             """
             INSERT INTO campaigns (
                 workspace_id, business_profile_id, name, status,
-                schedule_window, custom_prompt_template, system_prompt_template, assigned_inbox_ids
+                schedule_window, custom_prompt_template, system_prompt_template, assigned_inbox_ids,
+                ab_test_enabled, ab_variants, timezone_aware
             )
-            VALUES ($1::uuid, $2::uuid, $3, 'DRAFT', $4::jsonb, $5, $6, $7::uuid[])
+            VALUES ($1::uuid, $2::uuid, $3, 'DRAFT', $4::jsonb, $5, $6, $7::uuid[], $8, $9::jsonb, $10)
             RETURNING *
             """,
             auth.workspace_id,
@@ -206,6 +219,9 @@ async def create_campaign(payload: CreateCampaignRequest, auth: AuthContext = De
             payload.custom_prompt_template,
             payload.system_prompt_template,
             payload.assigned_inbox_ids,
+            payload.ab_test_enabled,
+            json.dumps(payload.ab_variants),
+            payload.timezone_aware,
         )
         campaign_id = str(row["id"])
         steps_to_insert = (
@@ -262,7 +278,10 @@ async def update_campaign(
                 custom_prompt_template = COALESCE($5, custom_prompt_template),
                 system_prompt_template = COALESCE($6, system_prompt_template),
                 schedule_window = CASE WHEN $7::jsonb IS NOT NULL THEN $7::jsonb ELSE schedule_window END,
-                assigned_inbox_ids = CASE WHEN $8::uuid[] IS NOT NULL THEN $8::uuid[] ELSE assigned_inbox_ids END
+                assigned_inbox_ids = CASE WHEN $8::uuid[] IS NOT NULL THEN $8::uuid[] ELSE assigned_inbox_ids END,
+                ab_test_enabled = COALESCE($9, ab_test_enabled),
+                ab_variants = CASE WHEN $10::jsonb IS NOT NULL THEN $10::jsonb ELSE ab_variants END,
+                timezone_aware = COALESCE($11, timezone_aware)
             WHERE id = $1::uuid AND workspace_id = $2::uuid
             RETURNING *
             """,
@@ -274,6 +293,9 @@ async def update_campaign(
             payload.system_prompt_template,
             json.dumps(payload.schedule_window) if payload.schedule_window is not None else None,
             payload.assigned_inbox_ids,
+            payload.ab_test_enabled,
+            json.dumps(payload.ab_variants) if payload.ab_variants is not None else None,
+            payload.timezone_aware,
         )
         if not row:
             raise HTTPException(status_code=404, detail="Campaign not found")
@@ -394,7 +416,7 @@ async def discover_campaign_leads(
                 suppressed_count += 1
                 continue
 
-            ver = ver_map.get(em, {"status": "PENDING", "reason": ""})
+            ver = ver_map.get(em, {"status": "PENDING", "reason": "", "confidence": 50, "signals": {}})
             if ver["status"] == "INVALID":
                 invalid_count += 1
             enrichment = lead.get("enrichment_data") or {}
@@ -405,9 +427,10 @@ async def discover_campaign_leads(
                 """
                 INSERT INTO leads (
                     workspace_id, campaign_id, email, first_name, last_name,
-                    job_title, company_name, company_website, enrichment_data, verification_status
+                    job_title, company_name, company_website, enrichment_data, verification_status,
+                    verification_confidence, verification_signals, icp_fit_score, evidence_ledger, lead_timezone
                 )
-                VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
+                VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12::jsonb, $13, $14::jsonb, $15)
                 ON CONFLICT (campaign_id, email) DO NOTHING
                 """,
                 auth.workspace_id,
@@ -420,6 +443,11 @@ async def discover_campaign_leads(
                 lead.get("company_website", ""),
                 json.dumps(enrichment),
                 ver["status"],
+                int(ver.get("confidence") or 50),
+                json.dumps(ver.get("signals") or {}),
+                int(lead.get("icp_fit_score") or 50),
+                json.dumps(lead.get("evidence_ledger") or []),
+                str(lead.get("lead_timezone") or ""),
             )
             if res.endswith("1"):
                 inserted += 1
@@ -629,6 +657,11 @@ async def get_campaign_leads(
                 "company_website": r["company_website"] or "",
                 "enrichment_data": json.loads(enr) if isinstance(enr, str) else (enr or {}),
                 "verification_status": r["verification_status"],
+                "verification_confidence": int(r["verification_confidence"]) if "verification_confidence" in r and r["verification_confidence"] is not None else 50,
+                "verification_signals": json.loads(r["verification_signals"]) if ("verification_signals" in r and isinstance(r["verification_signals"], str)) else (r["verification_signals"] if "verification_signals" in r and r["verification_signals"] else {}),
+                "icp_fit_score": int(r["icp_fit_score"]) if "icp_fit_score" in r and r["icp_fit_score"] is not None else 0,
+                "evidence_ledger": json.loads(r["evidence_ledger"]) if ("evidence_ledger" in r and isinstance(r["evidence_ledger"], str)) else (r["evidence_ledger"] if "evidence_ledger" in r and r["evidence_ledger"] else []),
+                "lead_timezone": (r["lead_timezone"] if "lead_timezone" in r else "") or "",
                 "sequence_status": r["sequence_status"],
                 "assigned_inbox_id": str(r["assigned_inbox_id"]) if r["assigned_inbox_id"] else None,
                 "assigned_inbox_email": r["assigned_inbox_email"],
@@ -773,6 +806,9 @@ async def generate_campaign_drafts(
     )
 
     llm_sem = asyncio.Semaphore(3)
+    ab_enabled = bool(campaign["ab_test_enabled"]) if "ab_test_enabled" in campaign else False
+    raw_ab = campaign["ab_variants"] if "ab_variants" in campaign and campaign["ab_variants"] else []
+    ab_variants = json.loads(raw_ab) if isinstance(raw_ab, str) else list(raw_ab)
 
     async def _gen_for_lead(idx: int, lead_row: Any) -> Dict[str, Any]:
         lead = dict(lead_row)
@@ -787,6 +823,16 @@ async def generate_campaign_drafts(
             if lead.get("assigned_inbox_id")
             else (assigned_ids[idx % len(assigned_ids)] if assigned_ids else None)
         )
+        variant_label = "A"
+        variant_instruction = ""
+        if ab_enabled and ab_variants:
+            chosen = ab_variants[idx % len(ab_variants)]
+            if isinstance(chosen, dict):
+                variant_label = str(chosen.get("label") or ("B" if idx % 2 == 1 else "A"))
+                variant_instruction = str(chosen.get("instruction") or "")
+        elif ab_enabled:
+            variant_label = "B" if idx % 2 == 1 else "A"
+            variant_instruction = "Use a concise trigger-based question angle" if variant_label == "B" else ""
         async with llm_sem:
             res = await generate_personalized_sequence_for_lead(
                 icp_blueprint=icp_blueprint,
@@ -796,6 +842,8 @@ async def generate_campaign_drafts(
                 system_prompt_template=campaign["system_prompt_template"] or "",
                 sequence_steps=steps_list,
                 byok_keys=byok,
+                variant_label=variant_label,
+                variant_instruction=variant_instruction,
             )
         return {"lead": lead, "inbox_id": inbox_id, "emails": res["emails"]}
 
@@ -820,13 +868,17 @@ async def generate_campaign_drafts(
                     """
                     INSERT INTO outreach_emails (
                         workspace_id, campaign_id, lead_id, step_number,
-                        email_account_id, subject, body_text, status
+                        email_account_id, subject, body_text, status,
+                        variant_label, qa_score, qa_warnings
                     )
-                    VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::uuid, $6, $7, 'DRAFT')
+                    VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::uuid, $6, $7, 'DRAFT', $8, $9, $10::jsonb)
                     ON CONFLICT (campaign_id, lead_id, step_number)
                     DO UPDATE SET
                         subject = EXCLUDED.subject,
-                        body_text = EXCLUDED.body_text
+                        body_text = EXCLUDED.body_text,
+                        variant_label = EXCLUDED.variant_label,
+                        qa_score = EXCLUDED.qa_score,
+                        qa_warnings = EXCLUDED.qa_warnings
                     WHERE outreach_emails.status = 'DRAFT'
                     RETURNING *
                     """,
@@ -837,6 +889,9 @@ async def generate_campaign_drafts(
                     inbox_id,
                     em["subject"],
                     em["body_text"],
+                    em.get("variant_label", "A"),
+                    int(em.get("qa_score") or 100),
+                    json.dumps(em.get("qa_warnings") or []),
                 )
                 if row:
                     generated_drafts.append(
@@ -850,6 +905,10 @@ async def generate_campaign_drafts(
                             "subject": row["subject"],
                             "body_text": row["body_text"],
                             "status": row["status"],
+                            "variant_label": em.get("variant_label", "A"),
+                            "qa_score": int(em.get("qa_score") or 100),
+                            "qa_grade": em.get("qa_grade", "A"),
+                            "qa_warnings": em.get("qa_warnings", []),
                             "spam_warnings": em.get("spam_warnings", []),
                         }
                     )
@@ -874,25 +933,33 @@ async def list_campaign_drafts(campaign_id: str, auth: AuthContext = Depends(get
             campaign_id,
             auth.workspace_id,
         )
-    drafts = [
-        {
-            "id": str(r["id"]),
-            "lead_id": str(r["lead_id"]),
-            "lead_email": r["lead_email"],
-            "lead_name": f"{r['first_name'] or ''} {r['last_name'] or ''}".strip(),
-            "company_name": r["company_name"] or "",
-            "job_title": r["job_title"] or "",
-            "from_email": r["from_email"],
-            "step_number": r["step_number"],
-            "subject": r["subject"],
-            "body_text": r["body_text"],
-            "status": r["status"],
-            "scheduled_at": r["scheduled_at"].isoformat() if r["scheduled_at"] else None,
-            "sent_at": r["sent_at"].isoformat() if r["sent_at"] else None,
-            "spam_warnings": detect_spam_triggers(f"{r['subject']} {r['body_text']}"),
-        }
-        for r in rows
-    ]
+    drafts = []
+    for r in rows:
+        qa = grade_cold_email(r["subject"], r["body_text"])
+        raw_warn = r["qa_warnings"] if "qa_warnings" in r and r["qa_warnings"] else []
+        stored_warn = json.loads(raw_warn) if isinstance(raw_warn, str) else list(raw_warn)
+        drafts.append(
+            {
+                "id": str(r["id"]),
+                "lead_id": str(r["lead_id"]),
+                "lead_email": r["lead_email"],
+                "lead_name": f"{r['first_name'] or ''} {r['last_name'] or ''}".strip(),
+                "company_name": r["company_name"] or "",
+                "job_title": r["job_title"] or "",
+                "from_email": r["from_email"],
+                "step_number": r["step_number"],
+                "subject": r["subject"],
+                "body_text": r["body_text"],
+                "status": r["status"],
+                "variant_label": (r["variant_label"] if "variant_label" in r else "A") or "A",
+                "qa_score": int(r["qa_score"]) if "qa_score" in r and r["qa_score"] is not None else qa["qa_score"],
+                "qa_grade": qa["grade"],
+                "qa_warnings": stored_warn or qa["issues"],
+                "scheduled_at": r["scheduled_at"].isoformat() if r["scheduled_at"] else None,
+                "sent_at": r["sent_at"].isoformat() if r["sent_at"] else None,
+                "spam_warnings": qa["spam_triggers"] or detect_spam_triggers(f"{r['subject']} {r['body_text']}"),
+            }
+        )
     return {"drafts": drafts}
 
 
@@ -981,7 +1048,8 @@ async def launch_campaign(campaign_id: str, auth: AuthContext = Depends(get_curr
         # Find all Step 1 DRAFTs whose leads are eligible and not invalid/suppressed
         draft_rows = await conn.fetch(
             """
-            SELECT oe.id AS email_id, oe.lead_id, l.email AS lead_email, l.assigned_inbox_id
+            SELECT oe.id AS email_id, oe.lead_id, l.email AS lead_email, l.assigned_inbox_id,
+                   COALESCE(l.lead_timezone, '') AS lead_timezone
             FROM outreach_emails oe
             JOIN leads l ON l.id = oe.lead_id
             WHERE oe.campaign_id = $1::uuid
@@ -1005,6 +1073,7 @@ async def launch_campaign(campaign_id: str, auth: AuthContext = Depends(get_curr
         inbox_cursors: Dict[str, datetime] = {str(i["id"]): now_utc for i in inbox_list}
         inbox_daily_slots: Dict[str, int] = {str(i["id"]): 0 for i in inbox_list}
         queued_count = 0
+        tz_aware = bool(campaign["timezone_aware"]) if "timezone_aware" in campaign else True
 
         for idx, dr in enumerate(draft_rows):
             inbox = inbox_list[idx % len(inbox_list)]
@@ -1020,7 +1089,13 @@ async def launch_campaign(campaign_id: str, auth: AuthContext = Depends(get_curr
             if day_offset > 0 and (slot_idx % max(daily_cap, 1)) == 0:
                 base_t = now_utc + timedelta(days=day_offset)
 
-            scheduled_at = compute_next_window_time(base_t, schedule_window, jitter_min_s=-90, jitter_max_s=120)
+            scheduled_at = compute_next_window_time(
+                base_t,
+                schedule_window,
+                jitter_min_s=-90,
+                jitter_max_s=120,
+                lead_timezone=dr["lead_timezone"] if tz_aware else None,
+            )
             inbox_cursors[inbox_id] = scheduled_at
 
             # Assign sticky inbox on lead and across all steps for this lead
@@ -1124,6 +1199,19 @@ async def get_campaign_metrics(campaign_id: str, auth: AuthContext = Depends(get
             campaign_id,
             auth.workspace_id,
         )
+        ab_rows = await conn.fetch(
+            """
+            SELECT COALESCE(oe.variant_label, 'A') AS variant_label,
+                   COUNT(*) FILTER (WHERE oe.status = 'SENT') AS sent,
+                   COUNT(DISTINCT oe.lead_id) FILTER (WHERE l.sequence_status IN ('REPLIED', 'BOOKED')) AS replied
+            FROM outreach_emails oe
+            JOIN leads l ON l.id = oe.lead_id
+            WHERE oe.campaign_id = $1::uuid AND oe.step_number = 1
+            GROUP BY COALESCE(oe.variant_label, 'A')
+            ORDER BY variant_label ASC
+            """,
+            campaign_id,
+        )
 
     sent = int(email_counts["sent"] or 0)
     bounced = int(email_counts["bounced"] or 0)
@@ -1150,6 +1238,15 @@ async def get_campaign_metrics(campaign_id: str, auth: AuthContext = Depends(get
             "leads_catch_all": int(lead_counts["catch_all"] or 0),
             "leads_invalid": int(lead_counts["invalid"] or 0),
         },
+        "ab_variants": [
+            {
+                "variant": r["variant_label"],
+                "sent": int(r["sent"] or 0),
+                "replied": int(r["replied"] or 0),
+                "reply_rate_pct": round((int(r["replied"] or 0) / int(r["sent"] or 1)) * 100, 1) if int(r["sent"] or 0) > 0 else 0.0,
+            }
+            for r in ab_rows
+        ],
         "inboxes": [
             {
                 "id": str(r["id"]),
@@ -1161,6 +1258,86 @@ async def get_campaign_metrics(campaign_id: str, auth: AuthContext = Depends(get
             }
             for r in inbox_breakdown
         ],
+    }
+
+
+@router.get("/{campaign_id}/preflight")
+async def get_campaign_preflight_audit(campaign_id: str, auth: AuthContext = Depends(get_current_auth)):
+    """
+    Runs a pre-flight deliverability, DNS, list-hygiene, and copy-QA audit
+    before launching a campaign (returns 0-100 readiness score + grade).
+    """
+    async with get_db_connection(auth.workspace_id) as conn:
+        camp = await conn.fetchrow(
+            "SELECT * FROM campaigns WHERE id = $1::uuid AND workspace_id = $2::uuid",
+            campaign_id,
+            auth.workspace_id,
+        )
+        if not camp:
+            raise HTTPException(status_code=404, detail="Campaign not found")
+
+        inboxes = await conn.fetch(
+            "SELECT email, domain, health_status, dns_status FROM email_accounts WHERE workspace_id = $1::uuid AND health_status = 'ACTIVE'",
+            auth.workspace_id,
+        )
+        drafts = await conn.fetch(
+            "SELECT subject, body_text, qa_score FROM outreach_emails WHERE campaign_id = $1::uuid AND step_number = 1 LIMIT 100",
+            campaign_id,
+        )
+        lead_stats = await conn.fetchrow(
+            """
+            SELECT COUNT(*) AS total,
+                   COUNT(*) FILTER (WHERE verification_status = 'VALID') AS valid,
+                   COUNT(*) FILTER (WHERE verification_status = 'INVALID') AS invalid
+            FROM leads WHERE campaign_id = $1::uuid
+            """,
+            campaign_id,
+        )
+
+    warnings: List[str] = []
+    score = 100
+    if not inboxes:
+        score -= 40
+        warnings.append("No active sender inbox connected.")
+    else:
+        for ib in inboxes:
+            dns = json.loads(ib["dns_status"]) if isinstance(ib["dns_status"], str) else (ib["dns_status"] or {})
+            if dns.get("overall") == "FAIL":
+                score -= 20
+                warnings.append(f"{ib['domain']} failed SPF/DMARC checks.")
+
+    avg_qa = 100
+    if drafts:
+        scores = [grade_cold_email(d["subject"], d["body_text"])["qa_score"] for d in drafts]
+        avg_qa = round(sum(scores) / len(scores))
+        if avg_qa < 75:
+            score -= 15
+            warnings.append(f"Average Step-1 Copy QA score is {avg_qa}/100 (shorten or remove AI-slop/spam triggers).")
+    else:
+        score -= 25
+        warnings.append("No Step-1 drafts generated yet.")
+
+    total_leads = int(lead_stats["total"] or 0)
+    valid_leads = int(lead_stats["valid"] or 0)
+    invalid_leads = int(lead_stats["invalid"] or 0)
+    if total_leads == 0:
+        score -= 25
+        warnings.append("No leads in campaign.")
+    elif invalid_leads > 0:
+        warnings.append(f"{invalid_leads} invalid leads flagged (automatically excluded at launch).")
+
+    score = max(0, min(100, score))
+    grade = "A+" if score >= 92 else ("A" if score >= 84 else ("B" if score >= 70 else ("C" if score >= 55 else "F")))
+    return {
+        "campaign_id": campaign_id,
+        "readiness_score": score,
+        "grade": grade,
+        "active_inboxes": len(inboxes),
+        "avg_copy_qa_score": avg_qa,
+        "leads_total": total_leads,
+        "leads_valid": valid_leads,
+        "leads_invalid": invalid_leads,
+        "warnings": warnings,
     }
 
 

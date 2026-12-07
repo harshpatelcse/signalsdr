@@ -24,6 +24,7 @@ from app.core.redis_client import (
     open_circuit,
     try_acquire_provider_slot,
 )
+from app.services.copy_qa import grade_cold_email, render_liquid_conditionals, render_spintax
 
 litellm.suppress_debug_info = True
 
@@ -605,6 +606,8 @@ async def generate_personalized_sequence_for_lead(
     system_prompt_template: str,
     sequence_steps: List[Dict[str, Any]],
     byok_keys: Optional[Dict[str, str]] = None,
+    variant_label: str = "A",
+    variant_instruction: str = "",
 ) -> Dict[str, Any]:
     raw_enrichment = lead.get("enrichment_data") or {}
     if isinstance(raw_enrichment, str):
@@ -614,6 +617,16 @@ async def generate_personalized_sequence_for_lead(
             enrichment = {}
     else:
         enrichment = raw_enrichment if isinstance(raw_enrichment, dict) else {}
+
+    raw_evidence = lead.get("evidence_ledger") or []
+    if isinstance(raw_evidence, str):
+        try:
+            evidence_ledger = json.loads(raw_evidence)
+        except Exception:
+            evidence_ledger = []
+    else:
+        evidence_ledger = raw_evidence if isinstance(raw_evidence, list) else []
+
     company_summary = (
         enrichment.get("company_summary")
         or enrichment.get("match_reason")
@@ -622,31 +635,38 @@ async def generate_personalized_sequence_for_lead(
         or f"{lead.get('company_name') or 'their team'} in B2B software"
     )
     tech_stack = enrichment.get("tech_stack") or []
+    hiring_signal = enrichment.get("hiring_signal") or ""
+    aeo_finding = enrichment.get("aeo_finding") or ""
     signals_summary = enrichment.get("signals_summary") or (
         f"Uses {', '.join(tech_stack[:4])}" if tech_stack else ""
     )
+    evidence_claims = [str(ev.get("claim") or "") for ev in evidence_ledger if isinstance(ev, dict) and ev.get("claim")]
     variables = {
         "first_name": lead.get("first_name") or "there",
         "last_name": lead.get("last_name") or "",
         "company_name": lead.get("company_name") or "your company",
         "job_title": lead.get("job_title") or "Leader",
         "company_summary": str(company_summary)[:500],
-        "signals": str(signals_summary)[:220] or "Growing online B2B team",
+        "signals": str(signals_summary)[:260] or "Growing online B2B team",
+        "hiring_signal": str(hiring_signal)[:220],
+        "aeo_finding": str(aeo_finding)[:220],
+        "evidence": "; ".join(evidence_claims[:3])[:350],
         "tech_stack": ", ".join(tech_stack[:5]) if tech_stack else "",
         "value_prop": icp_blueprint.get("value_proposition") or business_summary.get("product_summary", ""),
         "cta": icp_blueprint.get("desired_cta") or "Worth a 10-minute chat next week?",
         "pain_point": icp_blueprint.get("primary_pain_point") or "",
     }
 
-    rendered_instruction = custom_prompt_template
+    rendered_instruction = render_liquid_conditionals(custom_prompt_template, variables)
     for k, v in variables.items():
         rendered_instruction = rendered_instruction.replace("{{" + k + "}}", str(v))
+    rendered_instruction = render_spintax(rendered_instruction, seed=f"{lead.get('email','')}-{variant_label}")
 
     sys_prompt = (
         system_prompt_template.strip()
         or "You write hyper-personalized, human-sounding plain-text B2B cold emails. "
-        "Keep every email under 110 words, zero fluff, zero hype or spam trigger words, "
-        "one crisp low-friction CTA, and natural plain-text formatting."
+        "Keep every email under 105 words, zero fluff, zero AI slop ('hope this finds you well', 'delve', 'game-changer', 'picture this'), "
+        "only reference verified facts from PROSPECT VARIABLES / EVIDENCE LEDGER, one crisp low-friction CTA, and plain-text formatting."
     )
 
     steps_spec = [
@@ -659,26 +679,32 @@ async def generate_personalized_sequence_for_lead(
         for idx, s in enumerate(sequence_steps)
     ]
 
+    variant_block = f"\nA/B TEST ANGLE (Variant {variant_label}): {variant_instruction}" if variant_instruction else ""
+
     user_prompt = f"""
 Generate a personalized multi-step cold email sequence for this prospect.
 
 PROSPECT VARIABLES:
 {json.dumps(variables)}
 
+EVIDENCE LEDGER (ONLY cite company facts from this ledger or PROSPECT VARIABLES — NEVER invent facts):
+{json.dumps(evidence_ledger[:6])}
+
 ICP BLUEPRINT:
 {json.dumps(icp_blueprint)}
 
 CUSTOM PROMPT INSTRUCTION:
-{rendered_instruction}
+{rendered_instruction}{variant_block}
 
 SEQUENCE STEPS TO GENERATE:
 {json.dumps(steps_spec)}
 
 Rules:
-1. Step 1 must have a concise, specific, lowercase/natural subject line (2-6 words, zero clickbait).
+1. Step 1 must have a concise, specific, lowercase/natural subject line (2-6 words, under 45 chars, zero clickbait).
 2. Follow-ups with reply_in_thread=true must use "Re: <Step 1 Subject>" as their subject.
-3. Plain text only (no HTML, no markdown bold/bullets). Keep each email 55-110 words.
+3. Plain text only (no HTML, no markdown bold/bullets). Keep each email 50-105 words.
 4. End Step 1 with the exact low-friction CTA tone requested.
+5. Never use cliché AI phrases ("hope this finds you well", "picture this", "delve", "synergy", "game-changer", "touching base").
 
 Return strict JSON:
 {{
@@ -694,12 +720,20 @@ Return strict JSON:
     res = await complete_json(sys_prompt, user_prompt, byok_keys=byok_keys, temperature=0.45, max_tokens=1800)
     emails = res["data"].get("emails") or []
     step1_subj = emails[0]["subject"] if emails else f"Quick question for {variables['company_name']}"
+    target_dom = str(lead.get("company_website") or "").replace("https://", "").replace("http://", "").split("/")[0]
     for idx, em in enumerate(emails):
         em["step_number"] = int(em.get("step_number") or (idx + 1))
-        if idx > 0 and steps_spec[idx]["reply_in_thread"] if idx < len(steps_spec) else True:
+        em["variant_label"] = variant_label
+        em["subject"] = render_spintax(str(em.get("subject") or ""), seed=f"{lead.get('email','')}-{idx}-{variant_label}")
+        em["body_text"] = render_spintax(str(em.get("body_text") or ""), seed=f"{lead.get('email','')}-body-{idx}-{variant_label}")
+        if idx > 0 and (steps_spec[idx]["reply_in_thread"] if idx < len(steps_spec) else True):
             if not str(em.get("subject", "")).lower().startswith("re:"):
                 em["subject"] = f"Re: {step1_subj}"
-        em["spam_warnings"] = detect_spam_triggers(f"{em.get('subject', '')} {em.get('body_text', '')}")
+        qa = grade_cold_email(em.get("subject", ""), em.get("body_text", ""), target_domain=target_dom)
+        em["qa_score"] = qa["qa_score"]
+        em["qa_grade"] = qa["grade"]
+        em["qa_warnings"] = qa["issues"]
+        em["spam_warnings"] = qa["spam_triggers"] or detect_spam_triggers(f"{em.get('subject', '')} {em.get('body_text', '')}")
     return {"emails": emails, "provider": res["provider_id"]}
 
 

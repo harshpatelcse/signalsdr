@@ -83,7 +83,7 @@ async def discover_and_verify_leads_job(
                     skipped_suppressed += 1
                     continue
 
-                ver = verification_map.get(em, {"status": "PENDING", "reason": ""})
+                ver = verification_map.get(em, {"status": "PENDING", "reason": "", "confidence": 50, "signals": {}})
                 ver_status = ver["status"]
                 if ver_status == "INVALID":
                     skipped_invalid += 1
@@ -96,9 +96,10 @@ async def discover_and_verify_leads_job(
                     """
                     INSERT INTO leads (
                         workspace_id, campaign_id, email, first_name, last_name,
-                        job_title, company_name, company_website, enrichment_data, verification_status
+                        job_title, company_name, company_website, enrichment_data, verification_status,
+                        verification_confidence, verification_signals, icp_fit_score, evidence_ledger, lead_timezone
                     )
-                    VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
+                    VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12::jsonb, $13, $14::jsonb, $15)
                     ON CONFLICT (campaign_id, email) DO NOTHING
                     """,
                     workspace_id,
@@ -111,6 +112,11 @@ async def discover_and_verify_leads_job(
                     lead.get("company_website", ""),
                     json.dumps(enrichment),
                     ver_status,
+                    int(ver.get("confidence") or 50),
+                    json.dumps(ver.get("signals") or {}),
+                    int(lead.get("icp_fit_score") or 50),
+                    json.dumps(lead.get("evidence_ledger") or []),
+                    str(lead.get("lead_timezone") or ""),
                 )
                 if res.endswith("1"):
                     inserted += 1

@@ -56,6 +56,13 @@ const PROVIDER_PRESETS: Record<
     imap_host: "imap.gmail.com",
     imap_port: 993,
   },
+  microsoft: {
+    label: "Microsoft 365 / Outlook",
+    smtp_host: "smtp.office365.com",
+    smtp_port: 587,
+    imap_host: "outlook.office365.com",
+    imap_port: 993,
+  },
   zoho_in: {
     label: "Zoho India (.in)",
     smtp_host: "smtp.zoho.in",
@@ -83,6 +90,8 @@ export default function InboxesPage() {
   const [selectedProvider, setSelectedProvider] = useState<string>("brevo");
   const [googleOAuthReady, setGoogleOAuthReady] = useState(false);
   const [startingGoogleOAuth, setStartingGoogleOAuth] = useState(false);
+  const [msOAuthReady, setMsOAuthReady] = useState(false);
+  const [startingMsOAuth, setStartingMsOAuth] = useState(false);
   const [webhookUrl, setWebhookUrl] = useState("");
   const [inboxes, setInboxes] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -126,6 +135,10 @@ export default function InboxesPage() {
       .then((res) => setGoogleOAuthReady(Boolean(res.configured)))
       .catch(() => {});
 
+    apiRequest<{ configured: boolean }>("/api/v1/inboxes/oauth/microsoft/status")
+      .then((res) => setMsOAuthReady(Boolean(res.configured)))
+      .catch(() => {});
+
     apiRequest<{ webhook_path?: string }>("/api/v1/settings/overview")
       .then((res) => {
         if (res?.webhook_path) setWebhookUrl(getPublicWebhookUrl(res.webhook_path));
@@ -148,6 +161,34 @@ export default function InboxesPage() {
       setError(err.message || "Google OAuth start failed.");
       setStartingGoogleOAuth(false);
     }
+  }
+
+  async function handleConnectWithMicrosoft() {
+    setStartingMsOAuth(true);
+    setError("");
+    try {
+      const origin = encodeURIComponent(window.location.origin);
+      const res = await apiRequest<{ auth_url: string }>(
+        `/api/v1/inboxes/oauth/microsoft/start?frontend_origin=${origin}`
+      );
+      window.location.href = res.auth_url;
+    } catch (err: any) {
+      setError(err.message || "Microsoft 365 OAuth start failed.");
+      setStartingMsOAuth(false);
+    }
+  }
+
+  async function handleToggleWarmup(box: any) {
+    await apiRequest(`/api/v1/inboxes/${box.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ warmup_enabled: !box.warmup_enabled }),
+    });
+    setFeedback(
+      !box.warmup_enabled
+        ? `Cross-domain self-warmup enabled for ${box.email} (28-day ramp 5→35/day).`
+        : `Self-warmup paused for ${box.email}.`
+    );
+    await refreshInboxes();
   }
 
   function applyPreset(key: string) {
@@ -372,6 +413,36 @@ export default function InboxesPage() {
                 </a>
                 , keep SMTP Username as <span className="font-mono font-bold">resend</span>, and paste your <span className="font-mono font-bold">re_...</span> API key as the password.
               </p>
+            </div>
+          )}
+
+          {selectedProvider === "microsoft" && (
+            <div className="rounded-2xl border-2 border-[#14121B] bg-[#EDE9FF] p-4 text-xs text-[#14121B] shadow-[3px_3px_0px_#14121B] space-y-2">
+              {msOAuthReady ? (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="font-display font-extrabold text-sm">
+                      Connect Microsoft 365 / Outlook via Graph OAuth2
+                    </p>
+                    <p className="text-[#4D4A5E] mt-0.5 font-medium">
+                      Sends directly through Microsoft Graph API &amp; syncs inbox replies without IMAP passwords.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="violet"
+                    onClick={handleConnectWithMicrosoft}
+                    disabled={startingMsOAuth}
+                    className="shrink-0"
+                  >
+                    {startingMsOAuth ? <Loader2 className="h-4 w-4 animate-spin" /> : "Continue with Microsoft 365"}
+                  </Button>
+                </div>
+              ) : (
+                <p className="text-[#4D4A5E] font-medium">
+                  Enter your Microsoft 365 / Outlook email and App Password below (SMTP <span className="font-mono font-bold">smtp.office365.com:587</span>). Set <span className="font-mono font-bold">MICROSOFT_CLIENT_ID</span> on the API to enable 1-click OAuth2.
+                </p>
+              )}
             </div>
           )}
 
@@ -652,6 +723,14 @@ export default function InboxesPage() {
                   {dnsBadge("SPF", box.dns_status?.spf)}
                   {dnsBadge("DKIM", box.dns_status?.dkim)}
                   {dnsBadge("DMARC", box.dns_status?.dmarc)}
+                  {box.dns_status?.dns_score !== undefined && (
+                    <Badge variant={box.dns_status.dns_score >= 80 ? "emerald" : "amber"}>
+                      Shield: {box.dns_status.dns_score}/100
+                    </Badge>
+                  )}
+                  {box.warmup_enabled && (
+                    <Badge variant="cobalt">Warmup Day {box.warmup_day || 1}/28</Badge>
+                  )}
                 </div>
 
                 {box.dns_status?.details && (
@@ -744,6 +823,9 @@ export default function InboxesPage() {
                     )}
                   </div>
                   <div className="flex items-center gap-2">
+                    <Button size="sm" variant="outline" onClick={() => handleToggleWarmup(box)}>
+                      {box.warmup_enabled ? "Pause Warmup" : "Enable Self-Warmup"}
+                    </Button>
                     <Button size="sm" variant="ghost" onClick={() => handleTogglePause(box)}>
                       {box.health_status === "ACTIVE" ? (
                         <>

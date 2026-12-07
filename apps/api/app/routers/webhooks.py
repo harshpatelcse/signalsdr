@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 
 from app.core.database import get_db_connection, get_pool
 from app.core.security import decode_unsubscribe_token, decode_webhook_token
+from app.services.outbound_webhooks import dispatch_workspace_webhooks
 
 router = APIRouter(tags=["Compliance & Webhooks"])
 
@@ -202,3 +204,91 @@ async def ingest_provider_email_events(
             processed += 1
 
     return {"status": "ok", "processed": processed}
+
+
+def parse_calcom_booking_payload(payload: Any) -> Tuple[str, str, str]:
+    """Extracts (event_type, attendee_email, start_time) from a Cal.com webhook payload."""
+    if not isinstance(payload, dict):
+        return "", "", ""
+    ev = str(payload.get("triggerEvent") or "").upper()
+    data = payload.get("payload") if isinstance(payload.get("payload"), dict) else payload
+    attendees = data.get("attendees") or []
+    email_l = ""
+    if isinstance(attendees, list) and attendees:
+        email_l = str((attendees[0] or {}).get("email") or "").strip().lower()
+    if not email_l:
+        email_l = str(data.get("email") or "").strip().lower()
+    start_time = str(data.get("startTime") or "")
+    return ev, email_l, start_time
+
+
+@router.post("/webhooks/calcom")
+async def ingest_calcom_booking_webhook(
+    request: Request,
+    token: Optional[str] = Query(default=None),
+    x_webhook_token: Optional[str] = Header(default=None),
+):
+    """
+    Receives Cal.com BOOKING_CREATED webhooks, marks the matching prospect BOOKED,
+    cancels remaining follow-ups automatically, and notifies workspace Slack/Discord webhooks.
+    """
+    auth_token = (token or x_webhook_token or "").strip()
+    if not auth_token:
+        raise HTTPException(status_code=401, detail="Missing webhook token (?token=... or X-Webhook-Token).")
+
+    claims = decode_webhook_token(auth_token)
+    workspace_id = str(claims.get("workspace_id") or "")
+    if not workspace_id:
+        raise HTTPException(status_code=401, detail="Invalid workspace webhook token.")
+
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid JSON payload: {exc}") from exc
+
+    ev, attendee_email, start_time = parse_calcom_booking_payload(payload)
+    if ev and ev not in ("BOOKING_CREATED", "BOOKING_RESCHEDULED"):
+        return {"status": "ignored", "event": ev}
+    if not attendee_email or "@" not in attendee_email:
+        return {"status": "ignored", "reason": "no_attendee_email"}
+
+    matched = 0
+    ws_webhooks: List[Dict[str, Any]] = []
+    async with get_db_connection(workspace_id) as conn:
+        lead_rows = await conn.fetch(
+            """
+            UPDATE leads
+            SET sequence_status = 'BOOKED'
+            WHERE workspace_id = $1::uuid AND lower(email) = $2
+            RETURNING id, campaign_id
+            """,
+            workspace_id,
+            attendee_email,
+        )
+        for lr in lead_rows:
+            matched += 1
+            await conn.execute(
+                """
+                UPDATE outreach_emails
+                SET status = 'CANCELLED'
+                WHERE lead_id = $1::uuid AND workspace_id = $2::uuid AND status IN ('QUEUED', 'DRAFT')
+                """,
+                str(lr["id"]),
+                workspace_id,
+            )
+        ws_row = await conn.fetchrow("SELECT outbound_webhooks FROM workspaces WHERE id = $1::uuid", workspace_id)
+        if ws_row and ws_row["outbound_webhooks"]:
+            raw_wh = ws_row["outbound_webhooks"]
+            ws_webhooks = json.loads(raw_wh) if isinstance(raw_wh, str) else list(raw_wh)
+
+    if matched and ws_webhooks:
+        await dispatch_workspace_webhooks(
+            ws_webhooks,
+            "meeting.booked",
+            {
+                "title": f"Meeting Booked via Cal.com: {attendee_email}",
+                "detail": f"Start Time: {start_time or 'Scheduled'}\nSequence automatically stopped for {matched} lead record(s).",
+                "email": attendee_email,
+            },
+        )
+    return {"status": "ok", "matched_leads": matched, "email": attendee_email}

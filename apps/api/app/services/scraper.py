@@ -34,30 +34,110 @@ def normalize_url(url: str) -> str:
     return raw
 
 
+def infer_timezone_from_domain_and_text(domain: str = "", text: str = "", country_hint: str = "") -> str:
+    """Infers recipient IANA timezone from ccTLD, country hint, or HQ clues without paid GeoIP APIs."""
+    dom = (domain or "").strip().lower()
+    hint = f"{country_hint} {text[:3000]}".lower()
+
+    tld_tz = {
+        ".co.uk": "Europe/London",
+        ".uk": "Europe/London",
+        ".de": "Europe/Berlin",
+        ".fr": "Europe/Paris",
+        ".nl": "Europe/Amsterdam",
+        ".es": "Europe/Madrid",
+        ".it": "Europe/Rome",
+        ".se": "Europe/Stockholm",
+        ".ch": "Europe/Zurich",
+        ".in": "Asia/Kolkata",
+        ".sg": "Asia/Singapore",
+        ".jp": "Asia/Tokyo",
+        ".au": "Australia/Sydney",
+        ".nz": "Pacific/Auckland",
+        ".ca": "America/Toronto",
+        ".br": "America/Sao_Paulo",
+        ".ae": "Asia/Dubai",
+        ".il": "Asia/Jerusalem",
+    }
+    for suffix, tz in tld_tz.items():
+        if dom.endswith(suffix):
+            return tz
+
+    city_clues = [
+        (("san francisco", "palo alto", "mountain view", "seattle", "los angeles", "california", "pst", "pdt"), "America/Los_Angeles"),
+        (("new york", "boston", "nyc", "miami", "atlanta", "brooklyn", "est", "edt"), "America/New_York"),
+        (("austin", "chicago", "dallas", "denver", "cst", "cdt"), "America/Chicago"),
+        (("london", "manchester", "united kingdom"), "Europe/London"),
+        (("berlin", "munich", "germany", "paris", "amsterdam"), "Europe/Berlin"),
+        (("bengaluru", "bangalore", "mumbai", "delhi", "hyderabad", "pune", "india", "ist"), "Asia/Kolkata"),
+        (("singapore",), "Asia/Singapore"),
+        (("sydney", "melbourne", "australia"), "Australia/Sydney"),
+        (("toronto", "vancouver", "canada"), "America/Toronto"),
+    ]
+    for keywords, tz in city_clues:
+        if any(k in hint for k in keywords):
+            return tz
+    return "America/New_York"
+
+
 def _detect_buying_signals(html: str) -> Dict[str, Any]:
-    lowered = html[:120_000].lower()
+    lowered = html[:150_000].lower()
     tech_checks = [
         ("Stripe", ("js.stripe.com", "stripe.com")),
+        ("Chargebee", ("chargebee.com", "js.chargebee")),
+        ("Paddle", ("cdn.paddle.com", "paddle.com")),
         ("Intercom", ("widget.intercom.io", "intercomcdn")),
-        ("HubSpot", ("hs-scripts.com", "hubspot")),
+        ("HubSpot", ("hs-scripts.com", "hsforms.net", "hubspot")),
+        ("Salesforce", ("salesforce.com", "pardot.com", "force.com")),
+        ("Marketo", ("munchkin.marketo.net", "marketo")),
+        ("Drift", ("js.driftt.com", "drift.com")),
+        ("Crisp", ("client.crisp.chat", "crisp.chat")),
+        ("Zendesk", ("static.zdassets.com", "zendesk")),
+        ("Front", ("chat-assets.frontapp.com",)),
         ("Segment", ("cdn.segment.com", "analytics.js")),
         ("PostHog", ("app.posthog.com", "us.i.posthog.com", "posthog")),
-        ("Zendesk", ("static.zdassets.com", "zendesk")),
-        ("Calendly", ("assets.calendly.com", "calendly.com")),
         ("Mixpanel", ("cdn.mxpnl.com", "mixpanel")),
+        ("Amplitude", ("cdn.amplitude.com", "amplitude")),
+        ("Google Analytics", ("googletagmanager.com", "gtag/js")),
+        ("Hotjar", ("static.hotjar.com", "hotjar")),
+        ("FullStory", ("edge.fullstory.com", "fullstory")),
+        ("Calendly", ("assets.calendly.com", "calendly.com")),
+        ("Cal.com", ("app.cal.com", "cal.com/embed")),
+        ("Chili Piper", ("js.chilipiper.com", "chilipiper")),
+        ("Greenhouse", ("boards.greenhouse.io", "greenhouse.io")),
+        ("Lever", ("jobs.lever.co", "lever.co")),
+        ("Ashby", ("jobs.ashbyhq.com", "ashbyhq.com")),
+        ("Workable", ("apply.workable.com", "workable.com")),
+        ("Vanta", ("app.vanta.com", "vanta.com")),
+        ("Drata", ("drata.com", "trust.drata")),
         ("Shopify", ("cdn.shopify.com", "myshopify.com")),
+        ("Webflow", ("website-files.com", "webflow")),
+        ("WordPress", ("wp-content/", "wp-includes/")),
         ("Next.js", ("_next/static", "__next")),
+        ("Vercel", ("vercel-insights", "vercel.app", "vercel.com")),
+        ("Cloudflare", ("challenges.cloudflare.com", "cloudflareinsights")),
+        ("Sentry", ("browser.sentry-cdn.com", "sentry.io")),
+        ("Datadog", ("datadoghq-browser-agent", "datadoghq")),
+        ("LaunchDarkly", ("launchdarkly.com",)),
+        ("Customer.io", ("assets.customer.io",)),
+        ("Klaviyo", ("static.klaviyo.com",)),
+        ("Clearbit", ("tag.clearbitscripts.com", "reveal.clearbit")),
+        ("6sense", ("j.6sc.co", "6sense")),
     ]
     tech_stack = [name for name, needles in tech_checks if any(n in lowered for n in needles)]
     signals: List[str] = []
     if tech_stack:
-        signals.append(f"Runs {', '.join(tech_stack[:4])}")
-    if any(k in lowered for k in ("/careers", "we're hiring", "we are hiring", "open positions")):
+        signals.append(f"Runs {', '.join(tech_stack[:6])}")
+    if any(k in lowered for k in ("/careers", "we're hiring", "we are hiring", "open positions", "join our team")):
         signals.append("Actively hiring")
-    if any(k in lowered for k in ("book a demo", "request a demo", "schedule a demo")):
+    if any(k in lowered for k in ("book a demo", "request a demo", "schedule a demo", "talk to sales")):
         signals.append("Demo-led sales motion")
+    if any(k in lowered for k in ("soc 2", "soc2", "iso 27001", "hipaa", "gdpr compliant", "trust center")):
+        signals.append("Enterprise security / compliance posture")
+    if any(k in lowered for k in ("self-serve", "start free", "free trial", "get started free")):
+        signals.append("Product-led growth (PLG) motion")
     return {
-        "tech_stack": tech_stack[:6],
+        "tech_stack": tech_stack[:10],
         "signals_summary": "; ".join(signals),
     }
 
@@ -221,11 +301,13 @@ async def micro_enrich_company_website(url_or_domain: str) -> Dict[str, Any]:
     target = normalize_url(url_or_domain)
     if not target:
         return {}
+    dom = urlparse(target).netloc.lower().lstrip("www.")
     html = await _fetch_with_httpx(target, timeout=5.0)
     if not html:
-        return {"website": target}
-    md, meta = await asyncio.to_thread(_html_to_clean_markdown, html[:120_000], target)
+        return {"website": target, "inferred_timezone": infer_timezone_from_domain_and_text(dom, "")}
+    md, meta = await asyncio.to_thread(_html_to_clean_markdown, html[:140_000], target)
     snippet = " ".join(md.split())[:550]
+    tz = infer_timezone_from_domain_and_text(dom, f"{meta.get('meta_description', '')} {snippet}")
     return {
         "website": target,
         "title": meta.get("title", ""),
@@ -234,6 +316,8 @@ async def micro_enrich_company_website(url_or_domain: str) -> Dict[str, Any]:
         "company_summary": meta.get("meta_description") or snippet or meta.get("headline", ""),
         "tech_stack": meta.get("tech_stack") or [],
         "signals_summary": meta.get("signals_summary") or "",
+        "inferred_timezone": tz,
+        "raw_html_head": html[:35_000],
     }
 
 

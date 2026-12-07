@@ -79,6 +79,9 @@ async def generate_campaign_drafts_job(
         byok = await get_workspace_byok(workspace_id)
         icp_blueprint = dict(campaign["icp_blueprint"] or {})
         business_summary = dict(campaign["business_summary"] or {})
+        ab_enabled = bool(campaign["ab_test_enabled"]) if "ab_test_enabled" in campaign else False
+        raw_ab = campaign["ab_variants"] if "ab_variants" in campaign and campaign["ab_variants"] else []
+        ab_variants = json.loads(raw_ab) if isinstance(raw_ab, str) else list(raw_ab)
 
         generated_total = 0
         for idx, lead_row in enumerate(leads):
@@ -88,6 +91,16 @@ async def generate_campaign_drafts_job(
                 if lead.get("assigned_inbox_id")
                 else (str(assigned_ids[idx % len(assigned_ids)]) if assigned_ids else None)
             )
+            variant_label = "A"
+            variant_instruction = ""
+            if ab_enabled and ab_variants:
+                chosen = ab_variants[idx % len(ab_variants)]
+                if isinstance(chosen, dict):
+                    variant_label = str(chosen.get("label") or ("B" if idx % 2 == 1 else "A"))
+                    variant_instruction = str(chosen.get("instruction") or "")
+            elif ab_enabled:
+                variant_label = "B" if idx % 2 == 1 else "A"
+                variant_instruction = "Use a direct peer-to-peer problem question" if variant_label == "B" else ""
 
             res = await generate_personalized_sequence_for_lead(
                 icp_blueprint=icp_blueprint,
@@ -97,6 +110,8 @@ async def generate_campaign_drafts_job(
                 system_prompt_template=campaign["system_prompt_template"] or "",
                 sequence_steps=steps_list,
                 byok_keys=byok,
+                variant_label=variant_label,
+                variant_instruction=variant_instruction,
             )
 
             async with pool.acquire() as conn:
@@ -112,13 +127,17 @@ async def generate_campaign_drafts_job(
                             """
                             INSERT INTO outreach_emails (
                                 workspace_id, campaign_id, lead_id, step_number,
-                                email_account_id, subject, body_text, status
+                                email_account_id, subject, body_text, status,
+                                variant_label, qa_score, qa_warnings
                             )
-                            VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::uuid, $6, $7, 'DRAFT')
+                            VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::uuid, $6, $7, 'DRAFT', $8, $9, $10::jsonb)
                             ON CONFLICT (campaign_id, lead_id, step_number)
                             DO UPDATE SET
                                 subject = EXCLUDED.subject,
-                                body_text = EXCLUDED.body_text
+                                body_text = EXCLUDED.body_text,
+                                variant_label = EXCLUDED.variant_label,
+                                qa_score = EXCLUDED.qa_score,
+                                qa_warnings = EXCLUDED.qa_warnings
                             WHERE outreach_emails.status = 'DRAFT'
                             """,
                             workspace_id,
@@ -128,6 +147,9 @@ async def generate_campaign_drafts_job(
                             inbox_id,
                             em["subject"],
                             em["body_text"],
+                            em.get("variant_label", variant_label),
+                            int(em.get("qa_score") or 100),
+                            json.dumps(em.get("qa_warnings") or []),
                         )
                         generated_total += 1
 
