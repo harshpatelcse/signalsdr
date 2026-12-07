@@ -34,7 +34,7 @@ const PROVIDER_PRESETS: Record<
   brevo: {
     label: "Brevo (300/day Free)",
     smtp_host: "smtp-relay.brevo.com",
-    smtp_port: 587,
+    smtp_port: 2525,
     imap_host: "smtp-only",
     imap_port: 993,
     send_only: true,
@@ -95,7 +95,7 @@ export default function InboxesPage() {
   const [username, setUsername] = useState("");
   const [senderName, setSenderName] = useState("");
   const [smtpHost, setSmtpHost] = useState("smtp-relay.brevo.com");
-  const [smtpPort, setSmtpPort] = useState(587);
+  const [smtpPort, setSmtpPort] = useState(2525);
   const [imapHost, setImapHost] = useState("smtp-only");
   const [imapPort, setImapPort] = useState(993);
   const [sendOnly, setSendOnly] = useState(true);
