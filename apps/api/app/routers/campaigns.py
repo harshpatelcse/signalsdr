@@ -104,6 +104,12 @@ class UpdateDraftRequest(BaseModel):
     body_text: Optional[str] = Field(default=None, min_length=1, max_length=10000)
 
 
+class AutopilotCampaignRequest(BaseModel):
+    seed_domains: List[str] = Field(default_factory=list, max_length=25)
+    lead_limit: int = Field(default=5, ge=1, le=25)
+    auto_launch: bool = True
+
+
 def _serialize_campaign(row: Any, steps: List[Any] | None = None) -> Dict[str, Any]:
     sched = row["schedule_window"]
     return {
@@ -1170,4 +1176,83 @@ async def process_campaign_queue(campaign_id: str, auth: AuthContext = Depends(g
         "campaign_id": campaign_id,
         "status": "processed",
         **result,
+    }
+
+
+@router.post("/{campaign_id}/autopilot")
+async def run_campaign_autopilot(
+    campaign_id: str,
+    payload: AutopilotCampaignRequest,
+    auth: AuthContext = Depends(get_current_auth),
+):
+    """
+    One-click campaign completion:
+    1) Discovers & verifies leads if none exist yet
+    2) Generates personalized multi-step AI drafts if none exist yet
+    3) Launches & processes due queue automatically if an active subdomain inbox is connected
+    """
+    async with get_db_connection(auth.workspace_id) as conn:
+        camp = await conn.fetchrow(
+            "SELECT id, name, status FROM campaigns WHERE id = $1::uuid AND workspace_id = $2::uuid",
+            campaign_id,
+            auth.workspace_id,
+        )
+        if not camp:
+            raise HTTPException(status_code=404, detail="Campaign not found")
+
+        lead_count = await conn.fetchval(
+            "SELECT COUNT(*) FROM leads WHERE campaign_id = $1::uuid AND verification_status IN ('VALID', 'CATCH_ALL', 'PENDING')",
+            campaign_id,
+        )
+        draft_count = await conn.fetchval(
+            "SELECT COUNT(*) FROM outreach_emails WHERE campaign_id = $1::uuid",
+            campaign_id,
+        )
+        active_inboxes = await conn.fetchval(
+            "SELECT COUNT(*) FROM email_accounts WHERE workspace_id = $1::uuid AND health_status = 'ACTIVE'",
+            auth.workspace_id,
+        )
+
+    discovery_result: Optional[Dict[str, Any]] = None
+    if int(lead_count or 0) == 0:
+        discovery_result = await discover_campaign_leads(
+            campaign_id=campaign_id,
+            payload=DiscoverLeadsRequest(
+                seed_domains=payload.seed_domains,
+                limit=payload.lead_limit,
+                async_mode=False,
+            ),
+            auth=auth,
+        )
+
+    drafts_result: Optional[Dict[str, Any]] = None
+    if int(draft_count or 0) == 0:
+        drafts_result = await generate_campaign_drafts(
+            campaign_id=campaign_id,
+            payload=GenerateDraftsRequest(
+                sample_only=True,
+                sample_size=payload.lead_limit,
+                async_mode=False,
+            ),
+            auth=auth,
+        )
+
+    launch_result: Optional[Dict[str, Any]] = None
+    queue_result: Optional[Dict[str, Any]] = None
+    needs_inbox = int(active_inboxes or 0) == 0
+    if payload.auto_launch and not needs_inbox:
+        try:
+            launch_result = await launch_campaign(campaign_id=campaign_id, auth=auth)
+            queue_result = await dispatch_due_emails({})
+        except HTTPException:
+            pass
+
+    return {
+        "campaign_id": campaign_id,
+        "campaign_name": camp["name"],
+        "discovery": discovery_result,
+        "drafts_generated": drafts_result.get("drafts_count", 0) if drafts_result else int(draft_count or 0),
+        "launch": launch_result,
+        "queue_dispatch": queue_result,
+        "needs_inbox": needs_inbox,
     }

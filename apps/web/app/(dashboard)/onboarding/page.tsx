@@ -13,6 +13,7 @@ import {
   Sparkles,
   Unlock,
   Upload,
+  Zap,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -41,6 +42,7 @@ function OnboardingWorkflow() {
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [ingesting, setIngesting] = useState(false);
   const [synthesizing, setSynthesizing] = useState(false);
+  const [autoFinishing, setAutoFinishing] = useState(false);
   const [locking, setLocking] = useState(false);
   const [creatingCampaign, setCreatingCampaign] = useState(false);
   const [error, setError] = useState("");
@@ -123,6 +125,44 @@ function OnboardingWorkflow() {
     }
   }
 
+  async function handleAutoFinishFromQuestions() {
+    if (!activeProfile) return;
+    setAutoFinishing(true);
+    setError("");
+    try {
+      const qaPairs = (activeProfile.cross_questions || []).map((q: CrossQuestion) => ({
+        id: q.id,
+        field: q.field,
+        question: q.question,
+        answer: answers[q.id] || q.suggested_answer || q.quick_chips?.[0] || "",
+      }));
+      const locked = await apiRequest<any>(`/api/v1/context/${activeProfile.id}/answer`, {
+        method: "POST",
+        body: JSON.stringify({ answers: qaPairs, lock_immediately: true }),
+      });
+      const companyName =
+        locked.business_summary?.company_name && locked.business_summary.company_name !== "Unknown"
+          ? locked.business_summary.company_name
+          : (locked.source_urls?.[0] || "Outbound").replace(/^https?:\/\//, "").split("/")[0];
+      const camp = await apiRequest<any>("/api/v1/campaigns", {
+        method: "POST",
+        body: JSON.stringify({
+          business_profile_id: locked.id,
+          name: `${companyName} — Autonomous Outbound`,
+        }),
+      });
+      await apiRequest<any>(`/api/v1/campaigns/${camp.id}/autopilot`, {
+        method: "POST",
+        body: JSON.stringify({ lead_limit: 5, auto_launch: true }),
+      });
+      router.push(`/campaigns/${camp.id}`);
+    } catch (err: any) {
+      setError(err.message || "Auto-finish failed.");
+    } finally {
+      setAutoFinishing(false);
+    }
+  }
+
   async function handleToggleLock(lock: boolean) {
     if (!activeProfile || !icpDraft) return;
     setLocking(true);
@@ -172,10 +212,10 @@ function OnboardingWorkflow() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-            Context Ingestion &amp; ICP Lock Engine
+            Tell AI About Your Business
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Module 1 &amp; 2 — Share your website, doc, or pitch. Answer 4–7 sharp cross-questions to lock your ICP Blueprint.
+            Share your website, file, or pitch — AI asks a few quick questions, then builds everything for you.
           </p>
         </div>
 
@@ -426,17 +466,35 @@ function OnboardingWorkflow() {
                   </div>
                 ))}
 
-                <div className="flex justify-end">
-                  <Button type="submit" disabled={synthesizing}>
+                <div className="flex flex-wrap items-center justify-end gap-3">
+                  <Button type="submit" variant="outline" disabled={synthesizing || autoFinishing}>
                     {synthesizing ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        Synthesizing Blueprint...
+                        Building Target Profile...
                       </>
                     ) : (
                       <>
-                        Generate ICP &amp; Value Prop Blueprint
+                        Review Target Profile
                         <ArrowRight className="h-4 w-4" />
+                      </>
+                    )}
+                  </Button>
+                  <Button
+                    type="button"
+                    onClick={handleAutoFinishFromQuestions}
+                    disabled={autoFinishing || synthesizing}
+                    className="bg-blue-600 hover:bg-blue-700"
+                  >
+                    {autoFinishing ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Finding Leads &amp; Writing Emails...
+                      </>
+                    ) : (
+                      <>
+                        <Zap className="h-4 w-4" />
+                        Auto-Build Campaign, Find Leads &amp; Write Emails
                       </>
                     )}
                   </Button>

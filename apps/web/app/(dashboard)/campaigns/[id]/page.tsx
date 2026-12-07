@@ -17,6 +17,7 @@ import {
   Send,
   Sparkles,
   Trash2,
+  Zap,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -60,6 +61,7 @@ export default function CampaignStudioPage() {
   const [saving, setSaving] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [launching, setLaunching] = useState(false);
+  const [autoRunning, setAutoRunning] = useState(false);
   const [processingQueue, setProcessingQueue] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
@@ -221,6 +223,31 @@ export default function CampaignStudioPage() {
     }
   }
 
+  async function handleAutoRunCampaign() {
+    setAutoRunning(true);
+    setError("");
+    setFeedback("");
+    try {
+      await handleSave();
+      const res = await apiRequest<any>(`/api/v1/campaigns/${campaignId}/autopilot`, {
+        method: "POST",
+        body: JSON.stringify({ lead_limit: 5, auto_launch: true }),
+      });
+      const leadMsg = res.discovery ? `${res.discovery.inserted} leads discovered` : "existing leads ready";
+      const launchMsg = res.launch
+        ? `launched (${res.queue_dispatch?.sent || 0} sent immediately)`
+        : res.needs_inbox
+        ? "connect an email in Connected Emails to launch"
+        : "ready to launch";
+      setFeedback(`Auto-complete finished: ${leadMsg}, ${res.drafts_generated} drafts ready — ${launchMsg}.`);
+      await loadAll();
+    } catch (err: any) {
+      setError(err.message || "Auto-run failed.");
+    } finally {
+      setAutoRunning(false);
+    }
+  }
+
   if (!campaign) {
     return (
       <div className="p-8 text-sm text-slate-500">
@@ -242,11 +269,15 @@ export default function CampaignStudioPage() {
             </Badge>
           </div>
           <p className="mt-1 text-sm text-slate-600">
-            Module 4 &amp; 6 — Custom AI Prompt Studio, Follow-Up Timeline, and Deliverability Controls.
+            Customize your AI email prompt, follow-up delays, and automated sending schedule.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <Button variant="outline" onClick={handleAutoRunCampaign} disabled={autoRunning}>
+            {autoRunning ? <Loader2 className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4 text-blue-600" />}
+            Auto-Fill Leads &amp; Write Emails
+          </Button>
           <Button variant="outline" asChild>
             <Link href="/leads">Manage Leads</Link>
           </Button>
@@ -354,16 +385,18 @@ export default function CampaignStudioPage() {
                   />
                 </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                    Optional System Voice Instruction
-                  </label>
-                  <Input
-                    placeholder="e.g. Write like a pragmatic engineering founder. Never use exclamation marks."
-                    value={systemPrompt}
-                    onChange={(e) => setSystemPrompt(e.target.value)}
-                  />
-                </div>
+                <details className="rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2">
+                  <summary className="cursor-pointer text-xs font-medium text-slate-600">
+                    Optional: Advanced AI Persona Instruction
+                  </summary>
+                  <div className="mt-2">
+                    <Input
+                      placeholder="e.g. Write like a pragmatic engineering founder. Never use exclamation marks."
+                      value={systemPrompt}
+                      onChange={(e) => setSystemPrompt(e.target.value)}
+                    />
+                  </div>
+                </details>
               </CardContent>
             </Card>
 

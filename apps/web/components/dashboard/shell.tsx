@@ -28,13 +28,13 @@ interface MeResponse {
 }
 
 const NAV_ITEMS = [
-  { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
-  { href: "/onboarding", label: "Context & ICP", icon: Sparkles },
-  { href: "/campaigns", label: "Campaigns", icon: Send },
-  { href: "/leads", label: "Leads & Verify", icon: Users },
-  { href: "/inboxes", label: "Subdomain Inboxes", icon: Inbox },
-  { href: "/replies", label: "Unified Replies", icon: MessageSquareReply },
-  { href: "/settings", label: "Settings & BYOK", icon: Settings },
+  { href: "/dashboard", label: "1-Click Autopilot", icon: LayoutDashboard },
+  { href: "/onboarding", label: "Business & Questions", icon: Sparkles },
+  { href: "/campaigns", label: "Campaigns & Emails", icon: Send },
+  { href: "/leads", label: "Leads", icon: Users },
+  { href: "/inboxes", label: "Connected Emails", icon: Inbox },
+  { href: "/replies", label: "Replies", icon: MessageSquareReply },
+  { href: "/settings", label: "Settings", icon: Settings },
 ];
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
@@ -141,7 +141,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
               <Activity className="h-3.5 w-3.5 text-emerald-500" strokeWidth={1.5} />
-              LLM Waterfall
+              AI Engine
             </span>
             <span className={`font-mono font-semibold ${healthyProviders > 0 ? "text-emerald-600" : "text-amber-600"}`}>
               {healthyProviders > 0 ? `${healthyProviders} Ready` : "Add Key"}
@@ -149,7 +149,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           </div>
           {healthyProviders === 0 && (
             <Link href="/settings" className="block text-[11px] text-blue-600 hover:underline">
-              Configure free Gemini/Groq BYOK &rarr;
+              Add OpenRouter key &rarr;
             </Link>
           )}
         </div>
@@ -198,16 +198,16 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             </button>
             <div className="flex items-center gap-2 text-xs text-slate-500">
               <MailCheck className="h-4 w-4 text-emerald-500" strokeWidth={1.5} />
-              <span>Subdomain Rotation &amp; Stop-on-Reply Guard Active</span>
+              <span>AI Outreach &amp; Auto-Stop on Reply Active</span>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
             <Link
-              href="/onboarding"
+              href="/dashboard"
               className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 transition-colors"
             >
-              + New ICP / Campaign
+              + 1-Click Autopilot
             </Link>
           </div>
         </header>

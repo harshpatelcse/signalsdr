@@ -279,6 +279,25 @@ async def test_scrape_domain_contacts_filters_placeholder_and_third_party_emails
     assert leads[0]["email"] == "growth@lithic.com"
     assert leads[0]["match_reason"] == "API card issuer needing SOC2"
 
+    # Seed domain fallback when static HTML hides email addresses
+    class BlankResp:
+        status_code = 200
+        text = "<html><body>Welcome to SkillBun Career Roadmaps</body></html>"
+
+    class BlankClient:
+        async def get(self, url, headers=None):
+            return BlankResp()
+
+    with patch("app.services.lead_discovery.lookup_mx_hosts", return_value=["mx.zoho.in"]):
+        seed_leads = await _scrape_domain_contacts(
+            "skillbun.tech",
+            {"company_name": "Skillbun", "from_ai": False, "from_seed": True, "match_reason": "Seed target"},
+            default_title="Founder",
+            client=BlankClient(),
+        )
+    assert len(seed_leads) == 1
+    assert seed_leads[0]["email"] == "hello@skillbun.tech"
+
 
 @pytest.mark.asyncio
 async def test_generate_personalized_sequence_handles_string_enrichment(monkeypatch):

@@ -20,6 +20,7 @@ def test_api_contract_routes_registered():
         "/api/v1/campaigns/{campaign_id}/launch",
         "/api/v1/campaigns/{campaign_id}/metrics",
         "/api/v1/campaigns/{campaign_id}/process-queue",
+        "/api/v1/campaigns/{campaign_id}/autopilot",
         "/api/v1/inboxes/connect",
         "/api/v1/inboxes/{inbox_id}/test-send",
         "/api/v1/replies",

@@ -334,8 +334,8 @@ async def _scrape_domain_contacts(
             if found_leads:
                 break
 
-    # If domain has valid MX + live website (AI-matched) but hides email in static HTML, surface role contact for SMTP verify
-    if not found_leads and company_meta.get("from_ai"):
+    # If domain has valid MX + live website (AI-matched or explicit seed domain) but hides email in static HTML, surface role contact for SMTP verify
+    if not found_leads and (company_meta.get("from_ai") or company_meta.get("from_seed")):
         found_leads.append(
             {
                 "email": f"hello@{dom}",
@@ -364,7 +364,12 @@ async def _open_source_web_discovery(
     for d in seed_domains:
         clean = d.strip().lower().lstrip("www.")
         if clean:
-            domain_meta[clean] = {"company_name": clean.split(".")[0].capitalize(), "from_ai": False}
+            domain_meta[clean] = {
+                "company_name": clean.split(".")[0].capitalize(),
+                "from_ai": False,
+                "from_seed": True,
+                "match_reason": f"Target company domain ({clean}) selected for outreach.",
+            }
 
     for c in ai_companies:
         dom = c["domain"]
