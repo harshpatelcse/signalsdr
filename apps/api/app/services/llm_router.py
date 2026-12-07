@@ -37,14 +37,17 @@ class ProviderCandidate:
 
 
 DEFAULT_PROVIDER_ORDER = [
-    "byok_groq",
     "byok_openrouter",
+    "byok_groq",
     "byok_openai",
     "byok_anthropic",
     "byok_gemini",
+    "openrouter_stealth",
+    "openrouter_free",
+    "openrouter_nemotron_free",
+    "openrouter_gemma_free",
     "groq_free",
     "groq_qwen_free",
-    "openrouter_free",
     "cloudflare_free",
 ]
 
@@ -131,7 +134,44 @@ def build_candidates(byok_keys: Optional[Dict[str, str]] = None) -> List[Provide
             )
         )
 
-    # Platform Free-Tier Waterfall (Groq LPU Free -> OpenRouter :free -> Cloudflare Workers AI)
+    # Platform Free & Stealth Waterfall (OpenRouter Stealth/Free -> Groq Free -> Cloudflare Workers AI)
+    if settings.OPENROUTER_API_KEY:
+        candidates.append(
+            ProviderCandidate(
+                provider_id="openrouter_stealth",
+                label="OpenRouter Stealth ($0)",
+                model="openrouter/stealth/tinsel-alpha",
+                api_key=settings.OPENROUTER_API_KEY,
+                rpm_limit=18,
+            )
+        )
+        candidates.append(
+            ProviderCandidate(
+                provider_id="openrouter_free",
+                label="OpenRouter Auto (:free)",
+                model="openrouter/openrouter/free",
+                api_key=settings.OPENROUTER_API_KEY,
+                rpm_limit=18,
+            )
+        )
+        candidates.append(
+            ProviderCandidate(
+                provider_id="openrouter_nemotron_free",
+                label="OpenRouter Nemotron 550B (:free)",
+                model="openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+                api_key=settings.OPENROUTER_API_KEY,
+                rpm_limit=18,
+            )
+        )
+        candidates.append(
+            ProviderCandidate(
+                provider_id="openrouter_gemma_free",
+                label="OpenRouter Gemma 4 31B (:free)",
+                model="openrouter/google/gemma-4-31b-it:free",
+                api_key=settings.OPENROUTER_API_KEY,
+                rpm_limit=18,
+            )
+        )
     if settings.GROQ_API_KEY:
         candidates.append(
             ProviderCandidate(
@@ -149,16 +189,6 @@ def build_candidates(byok_keys: Optional[Dict[str, str]] = None) -> List[Provide
                 model="groq/qwen/qwen3.8-27b",
                 api_key=settings.GROQ_API_KEY,
                 rpm_limit=28,
-            )
-        )
-    if settings.OPENROUTER_API_KEY:
-        candidates.append(
-            ProviderCandidate(
-                provider_id="openrouter_free",
-                label="OpenRouter Auto (:free)",
-                model="openrouter/openrouter/free",
-                api_key=settings.OPENROUTER_API_KEY,
-                rpm_limit=18,
             )
         )
     if settings.CLOUDFLARE_AI_API_TOKEN and settings.CLOUDFLARE_ACCOUNT_ID:

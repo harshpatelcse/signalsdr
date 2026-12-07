@@ -152,9 +152,9 @@ async def test_llm_circuit_breaker_falls_back_on_429(monkeypatch):
 
     async def fake_acompletion(**kwargs):
         calls.append(kwargs["model"])
-        if kwargs["model"].startswith("groq/"):
-            raise Fake429("429 Too Many Requests from Groq")
-        return FakeResp("Fallback OpenRouter succeeded")
+        if kwargs["model"] == "openrouter/stealth/tinsel-alpha":
+            raise Fake429("429 Too Many Requests")
+        return FakeResp("Fallback OpenRouter Auto succeeded")
 
     with patch("app.services.llm_router.litellm.acompletion", side_effect=fake_acompletion):
         res = await complete_text(
@@ -162,8 +162,8 @@ async def test_llm_circuit_breaker_falls_back_on_429(monkeypatch):
             respect_token_bucket=False,
         )
     assert res["provider_id"] == "openrouter_free"
-    assert res["content"] == "Fallback OpenRouter succeeded"
-    assert len(calls) == 3
+    assert res["content"] == "Fallback OpenRouter Auto succeeded"
+    assert len(calls) == 2
     get_settings.cache_clear()
 
 
