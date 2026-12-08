@@ -815,7 +815,7 @@ async def generate_campaign_drafts(
         else (campaign["business_summary"] or {})
     )
 
-    llm_sem = asyncio.Semaphore(3)
+    llm_sem = asyncio.Semaphore(5)
     ab_enabled = bool(campaign["ab_test_enabled"]) if "ab_test_enabled" in campaign else False
     raw_ab = campaign["ab_variants"] if "ab_variants" in campaign and campaign["ab_variants"] else []
     ab_variants = json.loads(raw_ab) if isinstance(raw_ab, str) else list(raw_ab)

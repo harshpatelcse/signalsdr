@@ -134,7 +134,7 @@ export async function apiRequest<T = any>(
     ? ["", DIRECT_API_BASE]
     : [""];
 
-  const reqTimeout = timeoutMs ?? (preferDirect ? 90000 : 35000);
+  const reqTimeout = timeoutMs ?? (preferDirect ? 120000 : 35000);
   let lastErr: unknown = null;
 
   for (let i = 0; i < candidateBases.length; i++) {
@@ -195,19 +195,31 @@ export async function pollBackgroundJob<T = any>(
   } = {}
 ): Promise<T> {
   const intervalMs = opts.intervalMs ?? 1500;
-  const timeoutMs = opts.timeoutMs ?? 180000;
+  const timeoutMs = opts.timeoutMs ?? 210000;
   const deadline = Date.now() + timeoutMs;
+  let consecutiveErrors = 0;
 
   while (Date.now() < deadline) {
-    const job = await apiRequest<BackgroundJobStatus<T>>(`/api/v1/settings/jobs/${jobId}`, {
-      cache: "no-store",
-    });
-    opts.onProgress?.(job);
-    if (job.status === "COMPLETED") {
-      return (job.result_meta ?? {}) as T;
-    }
-    if (job.status === "FAILED" || job.status === "DLQ") {
-      throw new ApiError(job.error_message || "Background autopilot job failed.", 500);
+    try {
+      const job = await apiRequest<BackgroundJobStatus<T>>(`/api/v1/settings/jobs/${jobId}`, {
+        cache: "no-store",
+      });
+      consecutiveErrors = 0;
+      opts.onProgress?.(job);
+      if (job.status === "COMPLETED") {
+        return (job.result_meta ?? {}) as T;
+      }
+      if (job.status === "FAILED" || job.status === "DLQ") {
+        throw new ApiError(job.error_message || "Background autopilot job failed.", 500);
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429) {
+        throw err;
+      }
+      consecutiveErrors += 1;
+      if (consecutiveErrors >= 5) {
+        throw err;
+      }
     }
     await new Promise((r) => setTimeout(r, intervalMs));
   }

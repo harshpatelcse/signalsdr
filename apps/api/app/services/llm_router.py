@@ -50,11 +50,12 @@ DEFAULT_PROVIDER_ORDER = [
     "byok_openai",
     "byok_anthropic",
     "byok_gemini",
-    "openrouter_stealth",
+    "openrouter_nemotron_lightning",
+    "openrouter_gemma_26b",
     "openrouter_free",
+    "openrouter_gemma_31b",
     "openrouter_nemotron_super",
     "openrouter_nemotron_nano",
-    "openrouter_nemotron_lightning",
     "groq_free",
     "groq_qwen_free",
     "cloudflare_free",
@@ -149,15 +150,24 @@ def build_candidates(byok_keys: Optional[Dict[str, str]] = None) -> List[Provide
             )
         )
 
-    # Platform Free & Stealth Waterfall (OpenRouter Stealth/Free -> Groq Free -> Cloudflare Workers AI)
+    # Platform Free Waterfall (Live OpenRouter Free -> Groq Free -> Cloudflare Workers AI)
     if settings.OPENROUTER_API_KEY:
         candidates.append(
             ProviderCandidate(
-                provider_id="openrouter_stealth",
-                label="OpenRouter Stealth ($0)",
-                model="openrouter/stealth/tinsel-alpha",
+                provider_id="openrouter_nemotron_lightning",
+                label="OpenRouter Nemotron Lightning (:free)",
+                model="openrouter/nvidia/nemotron-3.5-lightning:free",
                 api_key=settings.OPENROUTER_API_KEY,
-                rpm_limit=18,
+                rpm_limit=24,
+            )
+        )
+        candidates.append(
+            ProviderCandidate(
+                provider_id="openrouter_gemma_26b",
+                label="OpenRouter Gemma 4 26B (:free)",
+                model="openrouter/google/gemma-4-26b-a4b-it:free",
+                api_key=settings.OPENROUTER_API_KEY,
+                rpm_limit=24,
             )
         )
         candidates.append(
@@ -166,7 +176,16 @@ def build_candidates(byok_keys: Optional[Dict[str, str]] = None) -> List[Provide
                 label="OpenRouter Auto (:free)",
                 model="openrouter/openrouter/free",
                 api_key=settings.OPENROUTER_API_KEY,
-                rpm_limit=18,
+                rpm_limit=24,
+            )
+        )
+        candidates.append(
+            ProviderCandidate(
+                provider_id="openrouter_gemma_31b",
+                label="OpenRouter Gemma 4 31B (:free)",
+                model="openrouter/google/gemma-4-31b-it:free",
+                api_key=settings.OPENROUTER_API_KEY,
+                rpm_limit=24,
             )
         )
         candidates.append(
@@ -175,7 +194,7 @@ def build_candidates(byok_keys: Optional[Dict[str, str]] = None) -> List[Provide
                 label="OpenRouter Nemotron 3.5 Super (:free)",
                 model="openrouter/nvidia/nemotron-3.5-super-vl:free",
                 api_key=settings.OPENROUTER_API_KEY,
-                rpm_limit=18,
+                rpm_limit=20,
             )
         )
         candidates.append(
@@ -184,16 +203,7 @@ def build_candidates(byok_keys: Optional[Dict[str, str]] = None) -> List[Provide
                 label="OpenRouter Nemotron 30B (:free)",
                 model="openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
                 api_key=settings.OPENROUTER_API_KEY,
-                rpm_limit=18,
-            )
-        )
-        candidates.append(
-            ProviderCandidate(
-                provider_id="openrouter_nemotron_lightning",
-                label="OpenRouter Nemotron Lightning (:free)",
-                model="openrouter/nvidia/nemotron-3.5-lightning:free",
-                api_key=settings.OPENROUTER_API_KEY,
-                rpm_limit=18,
+                rpm_limit=20,
             )
         )
     if settings.GROQ_API_KEY:
@@ -274,32 +284,26 @@ async def _call_openrouter_direct(
         "temperature": temperature,
         "max_tokens": max(max_tokens, 4096),
     }
-    if not model_id.startswith("stealth/"):
+    if "nemotron" in model_id or model_id == "openrouter/free":
         # Prevent free reasoning models from exhausting max_tokens before emitting JSON
         payload["reasoning"] = {"effort": "low"}
 
-    import time
-
-    started_at = time.monotonic()
-    async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=4.0)) as client:
-        for attempt in range(2 if model_id.startswith("stealth/") else 1):
-            resp = await client.post("https://openrouter.ai/api/v1/chat/completions", headers=headers, json=payload)
-            if resp.status_code in (429, 500, 502, 503, 504):
-                raise RuntimeError(f"OpenRouter HTTP {resp.status_code}: {resp.text[:200]}")
-            resp.raise_for_status()
-            data = resp.json()
-            if data.get("error"):
-                err = data["error"]
-                code = err.get("code")
-                msg = err.get("message") or str(err)
-                raise RuntimeError(f"OpenRouter error {code}: {msg[:200]}")
-            choices = data.get("choices") or []
-            content = ((choices[0].get("message") or {}).get("content") or "").strip() if choices else ""
-            if content:
-                return content
-            if attempt == 0 and model_id.startswith("stealth/") and (time.monotonic() - started_at) < 5.0:
-                await asyncio.sleep(0.2)
-                continue
+    read_timeout = 22.0 if max_tokens >= 2500 else 16.0
+    async with httpx.AsyncClient(timeout=httpx.Timeout(read_timeout, connect=4.0)) as client:
+        resp = await client.post("https://openrouter.ai/api/v1/chat/completions", headers=headers, json=payload)
+        if resp.status_code in (400, 404, 429, 500, 502, 503, 504):
+            raise RuntimeError(f"OpenRouter HTTP {resp.status_code}: {resp.text[:200]}")
+        resp.raise_for_status()
+        data = resp.json()
+        if data.get("error"):
+            err = data["error"]
+            code = err.get("code")
+            msg = err.get("message") or str(err)
+            raise RuntimeError(f"OpenRouter error {code}: {msg[:200]}")
+        choices = data.get("choices") or []
+        content = ((choices[0].get("message") or {}).get("content") or "").strip() if choices else ""
+        if content:
+            return content
         raise ValueError(f"{candidate.provider_id} returned empty completion content")
 
 
@@ -343,10 +347,13 @@ def _is_retryable_provider_error(exc: Exception) -> bool:
     if "timeout" in type(exc).__name__.lower():
         return True
     msg = str(exc).lower()
-    status_code = getattr(exc, "status_code", None)
-    if status_code in (404, 429, 500, 502, 503, 504):
+    status_code = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
+    if status_code in (400, 404, 429, 500, 502, 503, 504):
         return True
-    needles = ("429", "rate limit", "rate_limit", "quota", "too many requests", "timeout", "timed out", "503", "502", "model_not_found")
+    needles = (
+        "http 400", "http 404", "429", "rate limit", "rate_limit", "quota",
+        "too many requests", "timeout", "timed out", "503", "502", "model_not_found", "not a valid model",
+    )
     return any(n in msg for n in needles)
 
 

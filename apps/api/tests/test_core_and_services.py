@@ -144,17 +144,17 @@ async def test_llm_circuit_breaker_falls_back_on_429(monkeypatch):
 
     async def fake_openrouter(candidate, messages, temperature, max_tokens):
         calls.append(candidate.model)
-        if candidate.model == "openrouter/stealth/tinsel-alpha":
+        if candidate.model == "openrouter/nvidia/nemotron-3.5-lightning:free":
             raise Fake429("429 Too Many Requests")
-        return "Fallback OpenRouter Auto succeeded"
+        return "Fallback OpenRouter Gemma succeeded"
 
     with patch("app.services.llm_router._call_openrouter_direct", side_effect=fake_openrouter):
         res = await complete_text(
             messages=[{"role": "user", "content": "Hello"}],
             respect_token_bucket=False,
         )
-    assert res["provider_id"] == "openrouter_free"
-    assert res["content"] == "Fallback OpenRouter Auto succeeded"
+    assert res["provider_id"] == "openrouter_gemma_26b"
+    assert res["content"] == "Fallback OpenRouter Gemma succeeded"
     assert len(calls) == 2
     get_settings.cache_clear()
 
@@ -177,7 +177,7 @@ async def test_complete_json_falls_back_on_empty_or_invalid_json(monkeypatch):
     with patch("app.services.llm_router._call_openrouter_direct", side_effect=fake_openrouter):
         res = await complete_json("sys", "usr")
     assert res["data"] == {"ok": True, "items": [1]}
-    assert res["provider_id"] == "openrouter_nemotron_super"
+    assert res["provider_id"] == "openrouter_free"
     get_settings.cache_clear()
 
 
@@ -615,6 +615,9 @@ def test_llm_timeout_triggers_retryable_circuit_and_autopilot_async_schema():
 
     assert _is_retryable_provider_error(httpx.ReadTimeout("")) is True
     assert _is_retryable_provider_error(asyncio.TimeoutError()) is True
+    req400 = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+    resp400 = httpx.Response(400, request=req400)
+    assert _is_retryable_provider_error(httpx.HTTPStatusError("400", request=req400, response=resp400)) is True
     assert hasattr(q_llm_batch, "json")
 
     req = AutopilotCampaignRequest(seed_domains=["acme.io"], lead_limit=5, auto_launch=True, async_mode=True)
