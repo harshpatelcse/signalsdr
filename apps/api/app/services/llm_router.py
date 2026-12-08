@@ -50,11 +50,12 @@ DEFAULT_PROVIDER_ORDER = [
     "byok_openai",
     "byok_anthropic",
     "byok_gemini",
-    "openrouter_nemotron_lightning",
-    "openrouter_gemma_26b",
     "openrouter_free",
+    "openrouter_gemma_26b",
     "openrouter_gemma_31b",
     "openrouter_nemotron_super",
+    "openrouter_nemotron_lightning",
+    "openrouter_muse_ember",
     "openrouter_nemotron_nano",
     "groq_free",
     "groq_qwen_free",
@@ -150,13 +151,13 @@ def build_candidates(byok_keys: Optional[Dict[str, str]] = None) -> List[Provide
             )
         )
 
-    # Platform Free Waterfall (Live OpenRouter Free -> Groq Free -> Cloudflare Workers AI)
+    # Platform Free Waterfall (Live OpenRouter Auto/Free -> Groq Free -> Cloudflare Workers AI)
     if settings.OPENROUTER_API_KEY:
         candidates.append(
             ProviderCandidate(
-                provider_id="openrouter_nemotron_lightning",
-                label="OpenRouter Nemotron Lightning (:free)",
-                model="openrouter/nvidia/nemotron-3.5-lightning:free",
+                provider_id="openrouter_free",
+                label="OpenRouter Auto (:free)",
+                model="openrouter/openrouter/free",
                 api_key=settings.OPENROUTER_API_KEY,
                 rpm_limit=24,
             )
@@ -166,15 +167,6 @@ def build_candidates(byok_keys: Optional[Dict[str, str]] = None) -> List[Provide
                 provider_id="openrouter_gemma_26b",
                 label="OpenRouter Gemma 4 26B (:free)",
                 model="openrouter/google/gemma-4-26b-a4b-it:free",
-                api_key=settings.OPENROUTER_API_KEY,
-                rpm_limit=24,
-            )
-        )
-        candidates.append(
-            ProviderCandidate(
-                provider_id="openrouter_free",
-                label="OpenRouter Auto (:free)",
-                model="openrouter/openrouter/free",
                 api_key=settings.OPENROUTER_API_KEY,
                 rpm_limit=24,
             )
@@ -193,6 +185,24 @@ def build_candidates(byok_keys: Optional[Dict[str, str]] = None) -> List[Provide
                 provider_id="openrouter_nemotron_super",
                 label="OpenRouter Nemotron 3.5 Super (:free)",
                 model="openrouter/nvidia/nemotron-3.5-super-vl:free",
+                api_key=settings.OPENROUTER_API_KEY,
+                rpm_limit=20,
+            )
+        )
+        candidates.append(
+            ProviderCandidate(
+                provider_id="openrouter_nemotron_lightning",
+                label="OpenRouter Nemotron Lightning (:free)",
+                model="openrouter/nvidia/nemotron-3.5-lightning:free",
+                api_key=settings.OPENROUTER_API_KEY,
+                rpm_limit=20,
+            )
+        )
+        candidates.append(
+            ProviderCandidate(
+                provider_id="openrouter_muse_ember",
+                label="OpenRouter Muse Ember (:free)",
+                model="openrouter/meta/muse-ember-1.1:free",
                 api_key=settings.OPENROUTER_API_KEY,
                 rpm_limit=20,
             )
@@ -282,28 +292,40 @@ async def _call_openrouter_direct(
         "model": model_id,
         "messages": messages,
         "temperature": temperature,
-        "max_tokens": max(max_tokens, 4096),
+        "max_tokens": max(max_tokens, 6000),
     }
-    if "nemotron" in model_id or model_id == "openrouter/free":
-        # Prevent free reasoning models from exhausting max_tokens before emitting JSON
-        payload["reasoning"] = {"effort": "low"}
+    if "nemotron" in model_id:
+        payload["reasoning"] = {"effort": "none"}
+    elif model_id == "openrouter/free":
+        payload["reasoning"] = {"effort": "minimal"}
 
-    read_timeout = 22.0 if max_tokens >= 2500 else 16.0
+    read_timeout = 24.0 if max_tokens >= 2500 else 16.0
+    attempts = 2 if model_id == "openrouter/free" else 1
     async with httpx.AsyncClient(timeout=httpx.Timeout(read_timeout, connect=4.0)) as client:
-        resp = await client.post("https://openrouter.ai/api/v1/chat/completions", headers=headers, json=payload)
-        if resp.status_code in (400, 404, 429, 500, 502, 503, 504):
-            raise RuntimeError(f"OpenRouter HTTP {resp.status_code}: {resp.text[:200]}")
-        resp.raise_for_status()
-        data = resp.json()
-        if data.get("error"):
-            err = data["error"]
-            code = err.get("code")
-            msg = err.get("message") or str(err)
-            raise RuntimeError(f"OpenRouter error {code}: {msg[:200]}")
-        choices = data.get("choices") or []
-        content = ((choices[0].get("message") or {}).get("content") or "").strip() if choices else ""
-        if content:
-            return content
+        for attempt in range(attempts):
+            resp = await client.post("https://openrouter.ai/api/v1/chat/completions", headers=headers, json=payload)
+            if resp.status_code in (400, 404, 429, 500, 502, 503, 504):
+                raise RuntimeError(f"OpenRouter HTTP {resp.status_code}: {resp.text[:200]}")
+            resp.raise_for_status()
+            data = resp.json()
+            if data.get("error"):
+                err = data["error"]
+                code = err.get("code")
+                msg = err.get("message") or str(err)
+                raise RuntimeError(f"OpenRouter error {code}: {msg[:200]}")
+            choices = data.get("choices") or []
+            msg_obj = (choices[0].get("message") or {}) if choices else {}
+            content = (msg_obj.get("content") or "").strip()
+            if not content:
+                # Some reasoning models emit JSON in reasoning field when content is empty
+                reasoning_txt = (msg_obj.get("reasoning") or msg_obj.get("reasoning_content") or "").strip()
+                if "{" in reasoning_txt and "}" in reasoning_txt:
+                    content = reasoning_txt
+            if content:
+                return content
+            if attempt < attempts - 1:
+                await asyncio.sleep(0.25)
+                continue
         raise ValueError(f"{candidate.provider_id} returned empty completion content")
 
 
@@ -419,10 +441,15 @@ async def complete_text(
                 "model": candidate.model,
             }
         except (json.JSONDecodeError, ValueError) as exc:
-            # Empty or malformed JSON output from this model: try next candidate without tripping 60s CB
+            # Empty or malformed JSON output from this model: trip short CB for single models so broken models are skipped
             msg = f"{candidate.provider_id}: {type(exc).__name__}: {str(exc)[:140]}"
             logger.warning("LLM JSON fallback -> %s", msg)
             errors.append(msg)
+            if "empty completion" in str(exc).lower() and candidate.provider_id not in ("openrouter_free", "byok_openrouter"):
+                try:
+                    await open_circuit(candidate.provider_id, ttl_seconds=45, reason=str(exc)[:120])
+                except RuntimeError:
+                    pass
             await asyncio.sleep(0.05)
             continue
         except Exception as exc:
@@ -431,7 +458,7 @@ async def complete_text(
             errors.append(err_msg)
             if _is_retryable_provider_error(exc):
                 try:
-                    await open_circuit(candidate.provider_id, ttl_seconds=60, reason=str(exc)[:120])
+                    await open_circuit(candidate.provider_id, ttl_seconds=30, reason=str(exc)[:120])
                 except RuntimeError:
                     pass
             await asyncio.sleep(0.05)

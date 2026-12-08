@@ -815,7 +815,7 @@ async def generate_campaign_drafts(
         else (campaign["business_summary"] or {})
     )
 
-    llm_sem = asyncio.Semaphore(5)
+    llm_sem = asyncio.Semaphore(2)
     ab_enabled = bool(campaign["ab_test_enabled"]) if "ab_test_enabled" in campaign else False
     raw_ab = campaign["ab_variants"] if "ab_variants" in campaign and campaign["ab_variants"] else []
     ab_variants = json.loads(raw_ab) if isinstance(raw_ab, str) else list(raw_ab)
@@ -844,6 +844,8 @@ async def generate_campaign_drafts(
             variant_label = "B" if idx % 2 == 1 else "A"
             variant_instruction = "Use a concise trigger-based question angle" if variant_label == "B" else ""
         async with llm_sem:
+            if idx > 0:
+                await asyncio.sleep(0.35)
             res = await generate_personalized_sequence_for_lead(
                 icp_blueprint=icp_blueprint,
                 business_summary=business_summary,

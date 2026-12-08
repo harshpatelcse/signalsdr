@@ -144,7 +144,7 @@ async def test_llm_circuit_breaker_falls_back_on_429(monkeypatch):
 
     async def fake_openrouter(candidate, messages, temperature, max_tokens):
         calls.append(candidate.model)
-        if candidate.model == "openrouter/nvidia/nemotron-3.5-lightning:free":
+        if candidate.model == "openrouter/openrouter/free":
             raise Fake429("429 Too Many Requests")
         return "Fallback OpenRouter Gemma succeeded"
 
@@ -177,7 +177,7 @@ async def test_complete_json_falls_back_on_empty_or_invalid_json(monkeypatch):
     with patch("app.services.llm_router._call_openrouter_direct", side_effect=fake_openrouter):
         res = await complete_json("sys", "usr")
     assert res["data"] == {"ok": True, "items": [1]}
-    assert res["provider_id"] == "openrouter_free"
+    assert res["provider_id"] == "openrouter_gemma_31b"
     get_settings.cache_clear()
 
 
