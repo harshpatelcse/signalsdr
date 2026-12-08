@@ -785,7 +785,8 @@ async def test_dynamic_stealth_model_discovery_and_gemini_candidate_order():
 
     with (
         patch.object(llm_router, "get_settings", return_value=fake_settings),
-        patch.object(llm_router, "_STEALTH_CATALOG_CACHE", (0.0, [])),
+        patch.object(llm_router, "_STEALTH_CATALOG_CACHE", (None, [])),
+        patch("app.services.llm_router.time.monotonic", return_value=15.0),
         patch("app.services.llm_router.httpx.AsyncClient", return_value=FakeClient()),
     ):
         stealth_models = await llm_router._get_live_stealth_models("sk-or-v1-live-test")

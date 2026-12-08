@@ -65,7 +65,7 @@ DEFAULT_PROVIDER_ORDER = [
     "cloudflare_free",
 ]
 
-_STEALTH_CATALOG_CACHE: Tuple[float, List[str]] = (0.0, [])
+_STEALTH_CATALOG_CACHE: Tuple[Optional[float], List[str]] = (None, [])
 
 
 async def _get_live_stealth_models(api_key: str) -> List[str]:
@@ -82,7 +82,7 @@ async def _get_live_stealth_models(api_key: str) -> List[str]:
 
     now = time.monotonic()
     cached_at, cached_models = _STEALTH_CATALOG_CACHE
-    if now - cached_at < 900:
+    if cached_at is not None and (now - cached_at) < 900:
         out = list(cached_models)
         if pinned and pinned not in out:
             out.insert(0, pinned)
