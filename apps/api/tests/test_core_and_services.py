@@ -733,3 +733,258 @@ async def test_b2c_student_audience_pivot_excludes_edtech_competitors_and_direct
             max_results=5,
         )
     assert mock_scrape.call_args.args[1]["from_ai"] is False
+
+
+@pytest.mark.asyncio
+async def test_dynamic_stealth_model_discovery_and_gemini_candidate_order():
+    from types import SimpleNamespace
+    from app.services import llm_router
+
+    fake_settings = SimpleNamespace(
+        OPENROUTER_API_KEY="sk-or-v1-live-test",
+        OPENROUTER_STEALTH_MODEL="",
+        GEMINI_API_KEY="AIza-test-gemini-key",
+        GROQ_API_KEY="",
+        CLOUDFLARE_AI_API_TOKEN="",
+        CLOUDFLARE_ACCOUNT_ID="",
+    )
+
+    class FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "data": [
+                    {
+                        "id": "stealth/new-alpha",
+                        "pricing": {"prompt": "0", "completion": "0"},
+                        "architecture": {"output_modalities": ["text"]},
+                    },
+                    {
+                        "id": "google/lyria-clip:free",
+                        "pricing": {"prompt": "0", "completion": "0"},
+                        "architecture": {"output_modalities": ["audio"]},
+                    },
+                    {
+                        "id": "google/gemma-4-26b-a4b-it:free",
+                        "pricing": {"prompt": "0", "completion": "0"},
+                        "architecture": {"output_modalities": ["text"]},
+                    },
+                ]
+            }
+
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, **kwargs):
+            return FakeResp()
+
+    with (
+        patch.object(llm_router, "get_settings", return_value=fake_settings),
+        patch.object(llm_router, "_STEALTH_CATALOG_CACHE", (0.0, [])),
+        patch("app.services.llm_router.httpx.AsyncClient", return_value=FakeClient()),
+    ):
+        stealth_models = await llm_router._get_live_stealth_models("sk-or-v1-live-test")
+        candidates = llm_router.build_candidates(dynamic_stealth_models=stealth_models)
+
+    assert stealth_models == ["stealth/new-alpha"]
+    ids = [c.provider_id for c in candidates]
+    assert ids[0] == "openrouter_stealth"
+    assert candidates[0].model == "openrouter/stealth/new-alpha"
+    assert ids[1] == "openrouter_free"
+    assert "platform_gemini" in ids
+
+
+@pytest.mark.asyncio
+async def test_free_models_per_day_rate_limit_trips_all_free_circuits():
+    from types import SimpleNamespace
+    from app.services import llm_router
+
+    fake_settings = SimpleNamespace(
+        OPENROUTER_API_KEY="sk-or-v1-live-test",
+        OPENROUTER_STEALTH_MODEL="",
+        GEMINI_API_KEY="AIza-test-gemini-key",
+        GROQ_API_KEY="",
+        CLOUDFLARE_AI_API_TOKEN="",
+        CLOUDFLARE_ACCOUNT_ID="",
+    )
+
+    tripped: list[tuple[str, int]] = []
+
+    async def fake_open_circuit(pid: str, ttl_seconds: int = 60, reason: str = ""):
+        tripped.append((pid, ttl_seconds))
+
+    async def fake_is_open(pid: str) -> bool:
+        return any(t[0] == pid for t in tripped)
+
+    async def fake_acquire(pid: str, rpm: int) -> bool:
+        return True
+
+    async def fake_call_single(candidate, **kwargs):
+        if candidate.provider_id == "platform_gemini":
+            return '{"ok": true}'
+        raise RuntimeError("HTTP 429: Rate limit exceeded: free-models-per-day")
+
+    with (
+        patch.object(llm_router, "get_settings", return_value=fake_settings),
+        patch.object(llm_router, "_get_live_stealth_models", return_value=[]),
+        patch.object(llm_router, "is_circuit_open", side_effect=fake_is_open),
+        patch.object(llm_router, "try_acquire_provider_slot", side_effect=fake_acquire),
+        patch.object(llm_router, "open_circuit", side_effect=fake_open_circuit),
+        patch.object(llm_router, "close_circuit", return_value=None),
+        patch.object(llm_router, "_call_single_provider", side_effect=fake_call_single),
+    ):
+        res = await llm_router.complete_text(
+            messages=[{"role": "user", "content": "hi"}],
+            json_mode=True,
+            require_json=True,
+        )
+
+    assert res["provider_id"] == "platform_gemini"
+    assert res["parsed"] == {"ok": True}
+    tripped_ids = {pid for pid, ttl in tripped if ttl == 300}
+    assert "openrouter_free" in tripped_ids
+    assert "openrouter_gemma_26b" in tripped_ids
+    assert "platform_gemini" not in tripped_ids
+
+
+@pytest.mark.asyncio
+async def test_builtin_fallback_engine_covers_all_ai_workflows_and_health():
+    from app.services import llm_router
+
+    with (
+        patch.object(
+            llm_router,
+            "complete_json",
+            side_effect=llm_router.AllProvidersExhaustedError("Simulated free-models-per-day limit"),
+        ),
+        patch.object(llm_router, "_get_live_stealth_models", return_value=[]),
+    ):
+        ctx_res = await llm_router.analyze_context_and_generate_questions(
+            extracted_markdown="SkillBun helps CS students worldwide with coding roadmaps. https://skillbun.tech",
+            raw_text="CS students worldwide",
+        )
+        assert ctx_res["provider"] == "fallback_engine"
+        bs = ctx_res["result"]["business_summary"]
+        assert bs["company_name"] == "Skillbun"
+        assert len(ctx_res["result"]["cross_questions"]) >= 4
+
+        icp_res = await llm_router.synthesize_icp_blueprint(
+            bs,
+            "SkillBun helps CS students worldwide",
+            [{"question": q["question"], "field": q["field"], "answer": q["suggested_answer"]} for q in ctx_res["result"]["cross_questions"]],
+        )
+        assert icp_res["provider"] == "fallback_engine"
+        icp = icp_res["blueprint"]
+        assert icp["audience_mode"] == "B2B2C_PARTNERS"
+
+        draft_res = await llm_router.generate_personalized_sequence_for_lead(
+            icp_blueprint=icp,
+            business_summary=bs,
+            lead={
+                "first_name": "Maya",
+                "job_title": "Chapter Lead",
+                "company_name": "UCLA ACM",
+                "company_website": "https://uclaacm.com",
+                "email": "acm@ucla.edu",
+                "enrichment_data": {"company_summary": "University CS student chapter"},
+            },
+            custom_prompt_template="Write to {{first_name}} at {{company_name}}",
+            system_prompt_template="",
+            sequence_steps=[
+                {"step_order": 1, "delay_days": 0, "prompt_instruction": "Initial", "reply_in_thread": True},
+                {"step_order": 2, "delay_days": 3, "prompt_instruction": "Follow-up", "reply_in_thread": True},
+            ],
+        )
+        assert draft_res["provider"] == "fallback_engine"
+        assert len(draft_res["emails"]) == 2
+        assert draft_res["emails"][0]["qa_score"] >= 85
+        assert draft_res["emails"][1]["subject"].startswith("Re: ")
+
+        opt_res = await llm_router.optimize_prompt_template("Write an email", icp, bs)
+        assert opt_res["provider"] == "fallback_engine"
+        assert "{{first_name}}" in opt_res["optimized_prompt"]
+
+        reply_res = await llm_router.draft_reply_to_prospect(
+            "Maya Lin", "UCLA ACM", "Student workshop", "Sounds interesting, tell me more.", [], icp, bs
+        )
+        assert reply_res["provider"] == "fallback_engine"
+        assert reply_res["subject"] == "Re: Student workshop"
+
+        health = await llm_router.get_llm_health_snapshot()
+        assert any(h["provider_id"] == "fallback_engine" and h["status"] == "HEALTHY" for h in health)
+
+
+@pytest.mark.asyncio
+async def test_github_student_orgs_html_parser_and_known_email_mx_check():
+    from app.services.lead_discovery import _discover_github_student_orgs, _scrape_domain_contacts
+
+    seen_urls: list[str] = []
+
+    class MockResp:
+        def __init__(self, status_code: int, json_data=None, text: str = ""):
+            self.status_code = status_code
+            self._json = json_data
+            self.text = text
+
+        def json(self):
+            return self._json
+
+    class MockClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, params=None, headers=None):
+            seen_urls.append(url)
+            if "api.github.com/search/users" in url:
+                return MockResp(200, {"items": [{"login": "uclaacm"}]})
+            if url == "https://github.com/uclaacm":
+                html = (
+                    '<html><h1 class="h2 lh-condensed">ACM at UCLA</h1>'
+                    '<a itemprop="url" href="https://uclaacm.github.io">uclaacm.github.io</a>'
+                    '<a href="mailto:officers@uclaacm.com">officers@uclaacm.com</a></html>'
+                )
+                return MockResp(200, text=html)
+            return MockResp(404)
+
+    with patch("app.services.lead_discovery.httpx.AsyncClient", return_value=MockClient()):
+        orgs = await _discover_github_student_orgs({"titles": ["CS Club President"]}, limit=3)
+
+    assert len(orgs) == 1
+    assert orgs[0]["domain"] == "uclaacm.github.io"
+    assert orgs[0]["company_name"] == "ACM at UCLA"
+    assert orgs[0]["known_email"] == "officers@uclaacm.com"
+    assert all("/orgs/" not in u for u in seen_urls)
+
+    # Known email MX check should check known_email's domain first even if website domain differs
+    mx_checked: list[str] = []
+
+    async def fake_mx(domain: str):
+        mx_checked.append(domain)
+        return ["mx.uclaacm.com"] if domain == "uclaacm.com" else []
+
+    with patch("app.services.lead_discovery.lookup_mx_hosts", side_effect=fake_mx):
+        leads = await _scrape_domain_contacts(
+            "uclaacm.github.io",
+            {
+                "company_name": "ACM at UCLA",
+                "known_email": "officers@uclaacm.com",
+                "target_job_title": "CS Club President",
+                "from_github": True,
+                "from_ai": False,
+            },
+            default_title="CS Club President",
+        )
+
+    assert mx_checked == ["uclaacm.com"]
+    assert len(leads) == 1
+    assert leads[0]["email"] == "officers@uclaacm.com"
+    assert leads[0]["source"] == "github_api"
+

@@ -5,8 +5,9 @@ import json
 import logging
 import os
 import re
+import time
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 
@@ -50,6 +51,7 @@ DEFAULT_PROVIDER_ORDER = [
     "byok_openai",
     "byok_anthropic",
     "byok_gemini",
+    "openrouter_stealth",
     "openrouter_free",
     "openrouter_gemma_26b",
     "openrouter_gemma_31b",
@@ -57,10 +59,64 @@ DEFAULT_PROVIDER_ORDER = [
     "openrouter_nemotron_lightning",
     "openrouter_muse_ember",
     "openrouter_nemotron_nano",
+    "platform_gemini",
     "groq_free",
     "groq_qwen_free",
     "cloudflare_free",
 ]
+
+_STEALTH_CATALOG_CACHE: Tuple[float, List[str]] = (0.0, [])
+
+
+async def _get_live_stealth_models(api_key: str) -> List[str]:
+    """
+    Dynamically queries OpenRouter's public /models catalog (cached 15m) for active
+    zero-cost stealth/alpha text models so retired stealth models never break routing
+    and newly launched stealth models are adopted automatically.
+    """
+    global _STEALTH_CATALOG_CACHE
+    settings = get_settings()
+    pinned = (settings.OPENROUTER_STEALTH_MODEL or "").strip()
+    if not api_key or api_key.startswith(("fake", "sk-or-test")):
+        return [pinned] if pinned else []
+
+    now = time.monotonic()
+    cached_at, cached_models = _STEALTH_CATALOG_CACHE
+    if now - cached_at < 900:
+        out = list(cached_models)
+        if pinned and pinned not in out:
+            out.insert(0, pinned)
+        return out
+
+    found: List[str] = []
+    try:
+        async with httpx.AsyncClient(timeout=3.5) as client:
+            resp = await client.get("https://openrouter.ai/api/v1/models")
+            if resp.status_code == 200:
+                for m in resp.json().get("data") or []:
+                    mid = str(m.get("id") or "")
+                    pricing = m.get("pricing") or {}
+                    pr = str(pricing.get("prompt", ""))
+                    cp = str(pricing.get("completion", ""))
+                    mods = (m.get("architecture") or {}).get("output_modalities") or ["text"]
+                    if "text" not in mods:
+                        continue
+                    if pr not in ("0", "0.0", "0.00") or cp not in ("0", "0.0", "0.00"):
+                        continue
+                    if mid.startswith("stealth/") or (
+                        not mid.endswith(":free")
+                        and mid != "openrouter/free"
+                        and not any(bad in mid for bad in ("lyria", "whisper", "tts", "image"))
+                    ):
+                        found.append(mid)
+    except Exception:
+        return [pinned] if pinned else list(cached_models)
+
+    _STEALTH_CATALOG_CACHE = (now, found)
+    out = list(found)
+    if pinned and pinned not in out:
+        out.insert(0, pinned)
+    return out
 
 
 def _extract_json_block(raw: str) -> Any:
@@ -90,7 +146,10 @@ def _extract_json_block(raw: str) -> Any:
         raise
 
 
-def build_candidates(byok_keys: Optional[Dict[str, str]] = None) -> List[ProviderCandidate]:
+def build_candidates(
+    byok_keys: Optional[Dict[str, str]] = None,
+    dynamic_stealth_models: Optional[List[str]] = None,
+) -> List[ProviderCandidate]:
     settings = get_settings()
     byok = byok_keys or {}
     candidates: List[ProviderCandidate] = []
@@ -151,8 +210,23 @@ def build_candidates(byok_keys: Optional[Dict[str, str]] = None) -> List[Provide
             )
         )
 
-    # Platform Free Waterfall (Live OpenRouter Auto/Free -> Groq Free -> Cloudflare Workers AI)
+    # Platform Free Waterfall (Live OpenRouter Stealth -> OpenRouter Free -> Gemini -> Groq -> Cloudflare)
     if settings.OPENROUTER_API_KEY:
+        stealth_list = list(dynamic_stealth_models or [])
+        pinned_stealth = (settings.OPENROUTER_STEALTH_MODEL or "").strip()
+        if pinned_stealth and pinned_stealth not in stealth_list:
+            stealth_list.insert(0, pinned_stealth)
+        for idx, sm in enumerate(stealth_list[:2]):
+            model_ref = sm if sm.startswith("openrouter/") else f"openrouter/{sm}"
+            candidates.append(
+                ProviderCandidate(
+                    provider_id="openrouter_stealth" if idx == 0 else f"openrouter_stealth_{idx}",
+                    label=f"OpenRouter Stealth ({sm})",
+                    model=model_ref,
+                    api_key=settings.OPENROUTER_API_KEY,
+                    rpm_limit=30,
+                )
+            )
         candidates.append(
             ProviderCandidate(
                 provider_id="openrouter_free",
@@ -214,6 +288,16 @@ def build_candidates(byok_keys: Optional[Dict[str, str]] = None) -> List[Provide
                 model="openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
                 api_key=settings.OPENROUTER_API_KEY,
                 rpm_limit=20,
+            )
+        )
+    if settings.GEMINI_API_KEY:
+        candidates.append(
+            ProviderCandidate(
+                provider_id="platform_gemini",
+                label="Gemini 2.0 Flash (Platform)",
+                model="gemini/gemini-2.0-flash",
+                api_key=settings.GEMINI_API_KEY,
+                rpm_limit=30,
             )
         )
     if settings.GROQ_API_KEY:
@@ -392,7 +476,9 @@ async def complete_text(
     Executes an LLM call across the configured BYOK + free-tier waterfall
     with Redis-backed circuit breakers (60s open on 429/5xx) and JSON validation fallback.
     """
-    candidates = build_candidates(byok_keys)
+    settings = get_settings()
+    stealth_models = await _get_live_stealth_models(settings.OPENROUTER_API_KEY)
+    candidates = build_candidates(byok_keys, dynamic_stealth_models=stealth_models)
     if not candidates:
         raise AllProvidersExhaustedError(
             "No LLM API keys configured. Add a free OpenRouter/Groq key in .env or workspace BYOK Settings."
@@ -456,7 +542,15 @@ async def complete_text(
             err_msg = f"{candidate.provider_id}: {type(exc).__name__}: {str(exc)[:180]}"
             logger.warning("LLM provider fallback -> %s", err_msg)
             errors.append(err_msg)
-            if _is_retryable_provider_error(exc):
+            low_err = str(exc).lower()
+            if "free-models-per-day" in low_err:
+                for c in candidates:
+                    if not c.is_byok and (c.model.endswith(":free") or c.model == "openrouter/openrouter/free"):
+                        try:
+                            await open_circuit(c.provider_id, ttl_seconds=300, reason="OpenRouter free daily limit reached")
+                        except RuntimeError:
+                            pass
+            elif _is_retryable_provider_error(exc):
                 try:
                     await open_circuit(candidate.provider_id, ttl_seconds=30, reason=str(exc)[:120])
                 except RuntimeError:
@@ -494,7 +588,9 @@ async def complete_json(
 
 
 async def get_llm_health_snapshot(byok_keys: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
-    candidates = build_candidates(byok_keys)
+    settings = get_settings()
+    stealth_models = await _get_live_stealth_models(settings.OPENROUTER_API_KEY)
+    candidates = build_candidates(byok_keys, dynamic_stealth_models=stealth_models)
     provider_ids = [c.provider_id for c in candidates] or DEFAULT_PROVIDER_ORDER
     try:
         states = await get_circuit_states(provider_ids)
@@ -515,6 +611,17 @@ async def get_llm_health_snapshot(byok_keys: Optional[Dict[str, str]] = None) ->
                 "reason": st["reason"],
             }
         )
+    snapshot.append(
+        {
+            "provider_id": "fallback_engine",
+            "label": "Built-in Fallback Engine (Zero-Key)",
+            "model": "deterministic-sdr-v1",
+            "is_byok": False,
+            "status": "HEALTHY",
+            "retry_in_seconds": 0,
+            "reason": None,
+        }
+    )
     return snapshot
 
 
@@ -541,6 +648,192 @@ SPAM_TRIGGER_WORDS = {
 def detect_spam_triggers(text: str) -> List[str]:
     lowered = text.lower()
     return [word for word in sorted(SPAM_TRIGGER_WORDS) if word in lowered]
+
+
+def _infer_company_name_from_text(raw_text: str, extracted_markdown: str) -> str:
+    url_m = re.search(r"https?://(?:www\.)?([a-zA-Z0-9-]+)\.[a-zA-Z]{2,}", f"{raw_text} {extracted_markdown}")
+    if url_m:
+        return url_m.group(1).capitalize()
+    for line in (extracted_markdown or raw_text or "").splitlines():
+        clean = line.strip().lstrip("#").strip()
+        if clean.lower().startswith("page:"):
+            continue
+        words = [w.strip(".,:;()[]{}") for w in clean.split() if len(w.strip(".,:;()[]{}")) >= 3]
+        for w in words[:4]:
+            if w[0].isupper() and w.lower() not in {"the", "for", "and", "our", "your", "this", "with", "help", "helps"}:
+                return w
+    return "Your Company"
+
+
+def _fallback_analyze_context(extracted_markdown: str, raw_text: Optional[str]) -> Dict[str, Any]:
+    combined = f"{raw_text or ''}\n{extracted_markdown or ''}".strip()
+    low = combined.lower()
+    company_name = _infer_company_name_from_text(raw_text or "", extracted_markdown or "")
+    snippet = " ".join((raw_text or extracted_markdown or "").split())[:260]
+    is_student_audience = any(k in low for k in ("student", "cs student", "college", "university", "roadmap", "quiz", "coding"))
+    is_local_web = any(k in low for k in ("local brand", "local business", "website", "web service", "web design", "agency"))
+
+    if is_student_audience:
+        ind_chips = ["University CS Departments", "Student Coding Clubs (ACM/GDSC)", "Coding Bootcamps"]
+        persona_chips = ["CS Club President", "Hackathon Organizer", "Department Chair"]
+        pain_default = "Students struggle to bridge academic theory with structured, job-ready coding paths."
+    elif is_local_web:
+        ind_chips = ["Local Retail & Hospitality Brands", "Local Clinics & Service Studios", "B2B Local Agencies"]
+        persona_chips = ["Founder / Owner", "Managing Director", "Marketing Lead"]
+        pain_default = "Outdated websites hurt credibility, search visibility, and local customer bookings."
+    else:
+        ind_chips = ["B2B SaaS", "Digital Agencies", "Professional Services"]
+        persona_chips = ["Founder / CEO", "Head of Growth", "VP of Operations"]
+        pain_default = "Manual workflows slow down growth and waste team bandwidth."
+
+    return {
+        "business_summary": {
+            "company_name": company_name,
+            "product_summary": snippet or f"{company_name} helps target teams solve key workflow bottlenecks.",
+            "pricing_model": "Custom / SaaS",
+            "core_features": ["Core platform solution", "Guided onboarding", "Measurable outcomes"],
+            "social_proof": [],
+            "differentiators": ["Fast implementation", "Tailored to target audience"],
+        },
+        "detected_gaps": ["Target Industry", "Buyer Persona", "Desired CTA"],
+        "cross_questions": [
+            {
+                "id": "q1",
+                "field": "target_industry",
+                "question": "Which organizations or industries should we target first?",
+                "why_it_matters": "Focuses lead discovery on real buyer or partner domains.",
+                "quick_chips": ind_chips,
+                "suggested_answer": ind_chips[0],
+            },
+            {
+                "id": "q2",
+                "field": "buyer_persona",
+                "question": "Who is the exact decision-maker or partner role we should email?",
+                "why_it_matters": "Determines the voice, hook, and recipient title.",
+                "quick_chips": persona_chips,
+                "suggested_answer": persona_chips[0],
+            },
+            {
+                "id": "q3",
+                "field": "geography",
+                "question": "Which regions or countries should we prioritize?",
+                "why_it_matters": "Aligns timezone sending windows and regional discovery.",
+                "quick_chips": ["United States", "India", "Worldwide"],
+                "suggested_answer": "Worldwide" if is_student_audience else "United States",
+            },
+            {
+                "id": "q4",
+                "field": "pain_point",
+                "question": "What urgent problem does your offer solve for them?",
+                "why_it_matters": "Anchors the opening hook in real pain instead of hype.",
+                "quick_chips": [pain_default],
+                "suggested_answer": pain_default,
+            },
+            {
+                "id": "q5",
+                "field": "desired_cta",
+                "question": "What low-friction call-to-action should close your email?",
+                "why_it_matters": "Short yes/no CTAs lift cold reply rates.",
+                "quick_chips": ["Open to a quick 10-min chat?", "Want me to share a 2-min overview?", "Worth sharing access for your members?"],
+                "suggested_answer": "Worth a quick 10-minute look this week?",
+            },
+        ],
+    }
+
+
+def _fallback_synthesize_icp(
+    business_summary: Dict[str, Any],
+    extracted_markdown: str,
+    qa_pairs: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    ans_map = {str(q.get("field") or "").lower(): str(q.get("answer") or "").strip() for q in qa_pairs}
+    blob = " ".join([
+        json.dumps(business_summary),
+        extracted_markdown[:1500],
+        " ".join(ans_map.values()),
+    ]).lower()
+
+    is_student = any(k in blob for k in ("cs student", "students", "student", "undergraduate", "learner"))
+    is_local_web = any(k in blob for k in ("local brand", "local business", "website", "web service", "web design"))
+
+    if is_student:
+        audience_mode = "B2B2C_PARTNERS"
+        industries = ["University Computer Science Departments", "Student Developer Clubs", "Coding Bootcamps"]
+        personas = ["CS Club President", "Hackathon Organizer", "Department Chair"]
+        search_kws = ["acm student chapter", "computer science club", "hackathon", "coding bootcamp"]
+        excl_kws = ["online course marketplace", "mooc", "codecademy", "coursera", "khan academy", "udemy"]
+    elif is_local_web:
+        audience_mode = "B2B"
+        industries = [ans_map.get("target_industry") or "Local Retail & Service Brands", "Local Studios & Agencies"]
+        personas = [ans_map.get("buyer_persona") or "Founder", "Owner", "Marketing Lead"]
+        search_kws = ["local brand", "small business", "studio", "agency"]
+        excl_kws = []
+    else:
+        audience_mode = "B2B"
+        industries = [ans_map.get("target_industry") or "B2B SaaS"]
+        personas = [ans_map.get("buyer_persona") or "Founder", "Head of Growth"]
+        search_kws = industries
+        excl_kws = []
+
+    geo_raw = ans_map.get("geography") or ("Worldwide" if is_student else "United States")
+    geos = [g.strip() for g in geo_raw.split(",") if g.strip()] or ["United States"]
+    value_prop = str(business_summary.get("product_summary") or f"{business_summary.get('company_name', 'We')} help teams solve key bottlenecks faster.")[:240]
+
+    return {
+        "audience_mode": audience_mode,
+        "target_industries": industries,
+        "company_size": {"min_employees": 5, "max_employees": 250, "label": "5-250 members/employees"},
+        "geographies": geos,
+        "buyer_personas": personas,
+        "primary_pain_point": ans_map.get("pain_point") or "Manual bottlenecks slowing down results",
+        "value_proposition": value_prop,
+        "proof_points": business_summary.get("social_proof") or [],
+        "messaging_angles": [{"angle_name": "Direct Value", "hook": value_prop}],
+        "tone_of_voice": "Direct",
+        "desired_cta": ans_map.get("desired_cta") or "Worth a quick 10-minute look?",
+        "search_keywords": search_kws,
+        "excluded_competitor_keywords": excl_kws,
+    }
+
+
+def _fallback_personalized_sequence(
+    variables: Dict[str, Any],
+    steps_spec: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    first = variables["first_name"] or "there"
+    company = variables["company_name"] or "your team"
+    summary = str(variables.get("company_summary") or "").strip().rstrip(".")
+    signal = str(variables.get("hiring_signal") or variables.get("aeo_finding") or variables.get("signals") or "").strip()
+    value_prop = str(variables.get("value_prop") or "streamline your workflow").strip().rstrip(".")
+    pain = str(variables.get("pain_point") or "").strip().rstrip(".")
+    cta = str(variables.get("cta") or "Worth a 10-minute chat next week?").strip()
+
+    obs = signal if signal and signal.lower() != "growing online b2b team" else (summary[:160] if summary else f"what you are building at {company}")
+    step1_subj = f"quick note for {company}"[:44]
+    step1_body = (
+        f"Hi {first},\n\n"
+        f"Noticed {obs}. "
+        + (f"Many teams run into {pain.lower()} at this stage. " if pain else "")
+        + f"We built our solution so teams like {company} can {value_prop[0].lower() + value_prop[1:] if value_prop else 'move faster'}.\n\n"
+        f"{cta}"
+    )
+
+    emails: List[Dict[str, Any]] = []
+    for idx, st in enumerate(steps_spec or [{"step_number": 1, "reply_in_thread": False}]):
+        num = int(st.get("step_number") or (idx + 1))
+        if idx == 0:
+            subj, body = step1_subj, step1_body
+        elif idx == 1:
+            subj = f"Re: {step1_subj}"
+            body = f"Hi {first},\n\nWanted to bump this gently in case it got buried. Happy to send over a brief 2-minute breakdown tailored for {company}.\n\n{cta}"
+        elif idx == 2:
+            subj = f"Re: {step1_subj}"
+            body = f"Hi {first},\n\nSharing one quick idea for {company}: {value_prop}. If improving this is on your radar this quarter, let me know and I will share details.\n\nBest"
+        else:
+            subj = f"Re: {step1_subj}"
+            body = f"Hi {first},\n\nClosing the loop on my note for {company} so I do not clutter your inbox. Feel free to reply anytime if priorities shift.\n\nBest"
+        emails.append({"step_number": num, "subject": subj, "body_text": body})
+    return emails
 
 
 async def analyze_context_and_generate_questions(
@@ -588,13 +881,19 @@ RAW USER PITCH:
 EXTRACTED WEBSITE / DOCUMENT MARKDOWN:
 {extracted_markdown[:5000]}
 """
-    result = await complete_json(system, user, byok_keys=byok_keys, temperature=0.25, max_tokens=4096)
-    data = result["data"]
+    try:
+        result = await complete_json(system, user, byok_keys=byok_keys, temperature=0.25, max_tokens=4096)
+        data = result["data"]
+        provider = result["provider_id"]
+    except AllProvidersExhaustedError as exc:
+        logger.warning("Using built-in fallback_engine for context analysis: %s", str(exc)[:180])
+        data = _fallback_analyze_context(extracted_markdown, raw_text)
+        provider = "fallback_engine"
     questions = data.get("cross_questions") or []
     # Enforce 4-7 targeted questions bound
     if len(questions) > 7:
         data["cross_questions"] = questions[:7]
-    return {"result": data, "provider": result["provider_id"]}
+    return {"result": data, "provider": provider}
 
 
 async def synthesize_icp_blueprint(
@@ -643,8 +942,15 @@ CROSS-QUESTION ANSWERS:
 CONTEXT SNIPPET:
 {extracted_markdown[:4000]}
 """
-    result = await complete_json(system, user, byok_keys=byok_keys, temperature=0.2, max_tokens=1800)
-    return {"blueprint": result["data"], "provider": result["provider_id"]}
+    try:
+        result = await complete_json(system, user, byok_keys=byok_keys, temperature=0.2, max_tokens=1800)
+        return {"blueprint": result["data"], "provider": result["provider_id"]}
+    except AllProvidersExhaustedError as exc:
+        logger.warning("Using built-in fallback_engine for ICP synthesis: %s", str(exc)[:180])
+        return {
+            "blueprint": _fallback_synthesize_icp(business_summary, extracted_markdown, qa_pairs),
+            "provider": "fallback_engine",
+        }
 
 
 async def generate_personalized_sequence_for_lead(
@@ -766,8 +1072,14 @@ Return strict JSON:
   ]
 }}
 """
-    res = await complete_json(sys_prompt, user_prompt, byok_keys=byok_keys, temperature=0.45, max_tokens=1800)
-    emails = res["data"].get("emails") or []
+    try:
+        res = await complete_json(sys_prompt, user_prompt, byok_keys=byok_keys, temperature=0.45, max_tokens=1800)
+        emails = res["data"].get("emails") or []
+        provider = res["provider_id"]
+    except AllProvidersExhaustedError as exc:
+        logger.warning("Using built-in fallback_engine for email sequence: %s", str(exc)[:180])
+        emails = _fallback_personalized_sequence(variables, steps_spec)
+        provider = "fallback_engine"
     step1_subj = emails[0]["subject"] if emails else f"Quick question for {variables['company_name']}"
     target_dom = str(lead.get("company_website") or "").replace("https://", "").replace("http://", "").split("/")[0]
     for idx, em in enumerate(emails):
@@ -783,7 +1095,7 @@ Return strict JSON:
         em["qa_grade"] = qa["grade"]
         em["qa_warnings"] = qa["issues"]
         em["spam_warnings"] = qa["spam_triggers"] or detect_spam_triggers(f"{em.get('subject', '')} {em.get('body_text', '')}")
-    return {"emails": emails, "provider": res["provider_id"]}
+    return {"emails": emails, "provider": provider}
 
 
 async def optimize_prompt_template(
@@ -812,12 +1124,24 @@ Output JSON:
   "rationale": "1 short sentence explaining improvements"
 }}
 """
-    res = await complete_json(system, user, byok_keys=byok_keys, temperature=0.35, max_tokens=1000)
-    return {
-        "optimized_prompt": str(res["data"].get("optimized_prompt") or prompt_template).strip(),
-        "rationale": str(res["data"].get("rationale") or "Tightened structure and personalization hooks.").strip(),
-        "provider": res["provider_id"],
-    }
+    try:
+        res = await complete_json(system, user, byok_keys=byok_keys, temperature=0.35, max_tokens=1000)
+        return {
+            "optimized_prompt": str(res["data"].get("optimized_prompt") or prompt_template).strip(),
+            "rationale": str(res["data"].get("rationale") or "Tightened structure and personalization hooks.").strip(),
+            "provider": res["provider_id"],
+        }
+    except AllProvidersExhaustedError:
+        optimized = (
+            "Write a direct, under-85-word plain-text email to {{first_name}} ({{job_title}}) at {{company_name}}.\n"
+            "Open with a real observation from {{signals}} or {{company_summary}}, connect to {{pain_point}} "
+            "and our value prop ({{value_prop}}), and close with a soft question: {{cta}}"
+        )
+        return {
+            "optimized_prompt": optimized,
+            "rationale": "Applied concise signal-first structure using built-in fallback optimizer.",
+            "provider": "fallback_engine",
+        }
 
 
 async def draft_reply_to_prospect(
@@ -853,13 +1177,22 @@ Output JSON:
   "body_text": "plain-text reply"
 }}
 """
-    res = await complete_json(system, user, byok_keys=byok_keys, temperature=0.35, max_tokens=1000)
-    subj = str(res["data"].get("subject") or "").strip()
-    if not subj:
-        clean_sub = inbound_subject or "Quick follow-up"
-        subj = clean_sub if clean_sub.lower().startswith("re:") else f"Re: {clean_sub}"
-    return {
-        "subject": subj,
-        "body_text": str(res["data"].get("body_text") or "").strip(),
-        "provider": res["provider_id"],
-    }
+    clean_sub = inbound_subject or "Quick follow-up"
+    default_subj = clean_sub if clean_sub.lower().startswith("re:") else f"Re: {clean_sub}"
+    try:
+        res = await complete_json(system, user, byok_keys=byok_keys, temperature=0.35, max_tokens=1000)
+        subj = str(res["data"].get("subject") or "").strip() or default_subj
+        return {
+            "subject": subj,
+            "body_text": str(res["data"].get("body_text") or "").strip(),
+            "provider": res["provider_id"],
+        }
+    except AllProvidersExhaustedError:
+        vp = str(icp_blueprint.get("value_proposition") or business_summary.get("product_summary") or "help your team").strip()
+        cta = str(icp_blueprint.get("desired_cta") or "Happy to share a brief walkthrough or answer any questions.").strip()
+        name = (prospect_name or "there").split()[0]
+        return {
+            "subject": default_subj,
+            "body_text": f"Hi {name},\n\nThanks for getting back to me. To clarify, we help teams at {company_name or 'your company'} with {vp.rstrip('.')}.\n\n{cta}",
+            "provider": "fallback_engine",
+        }

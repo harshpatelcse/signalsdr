@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str = ""
     GROQ_API_KEY: str = ""
     OPENROUTER_API_KEY: str = ""
+    OPENROUTER_STEALTH_MODEL: str = ""
     CLOUDFLARE_AI_API_TOKEN: str = ""
     CLOUDFLARE_ACCOUNT_ID: str = ""
 

@@ -463,12 +463,128 @@ async def _discover_hn_companies(query_spec: Dict[str, Any], limit: int = 4) -> 
     return out
 
 
+async def _discover_github_student_orgs(query_spec: Dict[str, Any], limit: int = 6) -> List[Dict[str, Any]]:
+    """
+    Zero-key discovery of real CS student chapters, developer clubs, and hackathon orgs
+    via GitHub search + public HTML org profiles (avoids REST /orgs/ 60/hr IP quota).
+    """
+    queries = ["type:org acm student", "type:org hackathon", "type:org gdsc"]
+    out: List[Dict[str, Any]] = []
+    seen_domains: Set[str] = set()
+    email_re = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+    social_hosts = ("github.com", "twitter.com", "x.com", "instagram.com", "youtube.com", "linkedin.com", "facebook.com", "discord.gg", "t.me")
+    try:
+        async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as client:
+            search_resps = await asyncio.gather(
+                *[
+                    client.get(
+                        "https://api.github.com/search/users",
+                        params={"q": q, "per_page": 5},
+                        headers={"User-Agent": "SignalSDR/1.0", "Accept": "application/vnd.github+json"},
+                    )
+                    for q in queries
+                ],
+                return_exceptions=True,
+            )
+            logins: List[str] = []
+            seen_logins: Set[str] = set()
+            for r in search_resps:
+                if isinstance(r, Exception) or r.status_code != 200:
+                    continue
+                for item in r.json().get("items") or []:
+                    lg = str(item.get("login") or "").strip()
+                    if lg and lg not in seen_logins:
+                        seen_logins.add(lg)
+                        logins.append(lg)
+
+            # Fallback to search/repositories if search/users is throttled
+            if not logins:
+                repo_resp = await client.get(
+                    "https://api.github.com/search/repositories",
+                    params={"q": "acm student chapter OR hackathon stars:>5", "per_page": 8},
+                    headers={"User-Agent": "SignalSDR/1.0", "Accept": "application/vnd.github+json"},
+                )
+                if repo_resp.status_code == 200:
+                    for repo in repo_resp.json().get("items") or []:
+                        owner = repo.get("owner") or {}
+                        lg = str(owner.get("login") or "").strip()
+                        if owner.get("type") == "Organization" and lg and lg not in seen_logins:
+                            seen_logins.add(lg)
+                            logins.append(lg)
+
+            async def _fetch_org_html(lg: str) -> Optional[Dict[str, Any]]:
+                try:
+                    resp = await client.get(
+                        f"https://github.com/{lg}",
+                        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36"},
+                    )
+                    if resp.status_code != 200:
+                        return None
+                    soup = BeautifulSoup(resp.text[:160_000], "html.parser")
+                    title_el = soup.select_one("h1, span.p-name")
+                    name = (title_el.get_text(" ", strip=True) if title_el else "") or lg
+                    blog = ""
+                    for a in soup.select('a[itemprop="url"], a[rel*="nofollow"]'):
+                        href = str(a.get("href") or "").strip()
+                        if not href.startswith("http"):
+                            continue
+                        netloc = urlparse(href).netloc.lower().lstrip("www.")
+                        if netloc and not any(sh in netloc for sh in social_hosts):
+                            blog = href
+                            break
+                    emails = [
+                        em.lower()
+                        for em in email_re.findall(resp.text[:160_000])
+                        if "github" not in em.lower() and "noreply" not in em.lower()
+                    ]
+                    email = emails[0] if emails else ""
+                    return {"login": lg, "name": name, "blog": blog, "email": email}
+                except Exception:
+                    return None
+
+            org_datas = await asyncio.gather(*[_fetch_org_html(lg) for lg in logins[:12]])
+            for odata in org_datas:
+                if not odata:
+                    continue
+                blog = odata["blog"]
+                email = odata["email"]
+                raw_dom = ""
+                if blog:
+                    raw_dom = urlparse(blog).netloc.lower().lstrip("www.")
+                if (not raw_dom or "." not in raw_dom) and "@" in email:
+                    raw_dom = email.split("@", 1)[1].lower().lstrip("www.")
+                if not raw_dom or "." not in raw_dom or raw_dom in seen_domains:
+                    continue
+                seen_domains.add(raw_dom)
+                name = odata["name"]
+                out.append(
+                    {
+                        "company_name": name,
+                        "domain": raw_dom,
+                        "target_job_title": (query_spec.get("titles") or ["CS Club President"])[0],
+                        "match_reason": f"Student/developer community organization ({name}) active on GitHub.",
+                        "known_email": email if "@" in email else "",
+                        "from_github": True,
+                        "from_ai": False,
+                    }
+                )
+                if len(out) >= limit:
+                    break
+    except Exception:
+        return []
+    return out
+
+
 async def _discover_osm_local_companies(query_spec: Dict[str, Any], limit: int = 3) -> List[Dict[str, Any]]:
     """Zero-key regional/local B2B business discovery via OpenStreetMap Overpass API."""
     geos = [str(g).lower() for g in (query_spec.get("geographies") or [])]
-    inds = " ".join(str(i).lower() for i in (query_spec.get("industries") or []))
+    inds = " ".join(str(i).lower() for i in (query_spec.get("industries") or []) + (query_spec.get("keywords") or []))
     # Activate primarily when local SMB/service keywords or regional cities appear
-    local_triggers = ("agency", "clinic", "dental", "medical", "logistics", "real estate", "law", "consulting", "retail", "restaurant", "studio")
+    local_triggers = (
+        "agency", "clinic", "dental", "medical", "logistics", "real estate", "law",
+        "consulting", "retail", "restaurant", "studio", "local", "brand", "website",
+        "web", "business", "shop", "store", "salon", "fitness", "service",
+    )
     if not any(k in inds for k in local_triggers):
         return []
 
@@ -480,11 +596,11 @@ async def _discover_osm_local_companies(query_spec: Dict[str, Any], limit: int =
     elif any("india" in g or "bengaluru" in g or "bangalore" in g or "mumbai" in g for g in geos):
         bbox = "12.90,77.52,13.02,77.68"
 
-    q = f'[out:json][timeout:6];(node["website"]["name"]({bbox});way["website"]["name"]({bbox}););out body {min(limit + 5, 10)};'
+    q = f'[out:json][timeout:6];(node["website"]["name"]({bbox});way["website"]["name"]({bbox}););out body {min(limit + 8, 15)};'
     out: List[Dict[str, Any]] = []
     seen: Set[str] = set()
     try:
-        async with httpx.AsyncClient(timeout=6.0) as client:
+        async with httpx.AsyncClient(timeout=5.0) as client:
             resp = await client.post("https://overpass-api.de/api/interpreter", data={"data": q})
             if resp.status_code != 200:
                 return []
@@ -492,9 +608,10 @@ async def _discover_osm_local_companies(query_spec: Dict[str, Any], limit: int =
                 tags = el.get("tags") or {}
                 site = str(tags.get("website") or tags.get("contact:website") or "").strip()
                 name = str(tags.get("name") or "").strip()
-                if not site.startswith("http") or not name:
+                if not site or not name:
                     continue
-                dom = urlparse(site).netloc.lower().lstrip("www.")
+                parsed = urlparse(site if site.startswith("http") else f"https://{site}")
+                dom = parsed.netloc.lower().lstrip("www.")
                 if not dom or "." not in dom or dom in seen:
                     continue
                 seen.add(dom)
@@ -624,7 +741,11 @@ async def _scrape_domain_contacts(
     Verifies a domain has live DNS MX records, crawls public homepage/contact pages
     for real published email addresses matching the company domain, and falls back to Hunter or role contact if MX-verified.
     """
-    mx_hosts = await lookup_mx_hosts(dom)
+    known_email = str(company_meta.get("known_email") or "").strip().lower()
+    mx_domain = known_email.split("@", 1)[1] if "@" in known_email else dom
+    mx_hosts = await lookup_mx_hosts(mx_domain)
+    if not mx_hosts and mx_domain != dom:
+        mx_hosts = await lookup_mx_hosts(dom)
     if not mx_hosts:
         return []
 
@@ -634,7 +755,6 @@ async def _scrape_domain_contacts(
     company_name = company_meta.get("company_name") or dom.split(".")[0].capitalize()
     job_title = company_meta.get("target_job_title") or default_title
 
-    known_email = str(company_meta.get("known_email") or "").strip().lower()
     if known_email and "@" in known_email:
         seen_emails.add(known_email)
         found_leads.append(
@@ -867,13 +987,14 @@ async def discover_leads_hybrid(
                 gh_task = _discover_github_companies(query_spec, limit=3)
                 hn_task = _discover_hn_companies(query_spec, limit=3)
                 cb_task = _discover_clearbit_companies(query_spec, limit=3)
-                osm_task = _discover_osm_local_companies(query_spec, limit=2)
+                osm_task = _discover_osm_local_companies(query_spec, limit=3)
                 ai_res, gh_res, hn_res, cb_res, osm_res = await asyncio.gather(
                     ai_task, gh_task, hn_task, cb_task, osm_task
                 )
             else:
-                ai_res = await ai_task
-                gh_res, hn_res, cb_res, osm_res = [], [], [], []
+                stu_task = _discover_github_student_orgs(query_spec, limit=max(remaining, 5))
+                ai_res, gh_res = await asyncio.gather(ai_task, stu_task)
+                hn_res, cb_res, osm_res = [], [], []
 
             def _keep_filtered(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 return [
