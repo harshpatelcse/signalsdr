@@ -54,7 +54,7 @@ export default function UnifiedRepliesPage() {
     try {
       const res = await apiRequest<{ subject: string; body_text: string }>(
         `/api/v1/replies/${reply.id}/ai-draft`,
-        { method: "POST" }
+        { method: "POST", preferDirect: true }
       );
       setReplySubject(res.subject);
       setReplyBody(res.body_text);

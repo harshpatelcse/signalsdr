@@ -44,15 +44,13 @@ async def probe_ats_jobs(
         try:
             if client is not None:
                 return await client.get(u)
-            async with httpx.AsyncClient(timeout=4.5) as c:
+            async with httpx.AsyncClient(timeout=3.0) as c:
                 return await c.get(u)
         except Exception:
             return None
 
-    for slug in slugs:
-        # 1. Greenhouse
-        gh_url = f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=false"
-        resp = await _fetch(gh_url)
+    async def _probe_greenhouse(slug: str) -> Optional[Dict[str, Any]]:
+        resp = await _fetch(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=false")
         if resp and resp.status_code == 200:
             jobs = resp.json().get("jobs") or []
             if jobs:
@@ -64,10 +62,10 @@ async def probe_ats_jobs(
                     "notable_roles": notable,
                     "source_url": f"https://boards.greenhouse.io/{slug}",
                 }
+        return None
 
-        # 2. Ashby
-        ash_url = f"https://api.ashbyhq.com/posting-api/job-board/{slug}"
-        resp = await _fetch(ash_url)
+    async def _probe_ashby(slug: str) -> Optional[Dict[str, Any]]:
+        resp = await _fetch(f"https://api.ashbyhq.com/posting-api/job-board/{slug}")
         if resp and resp.status_code == 200:
             jobs = resp.json().get("jobs") or []
             if jobs:
@@ -79,10 +77,10 @@ async def probe_ats_jobs(
                     "notable_roles": notable,
                     "source_url": f"https://jobs.ashbyhq.com/{slug}",
                 }
+        return None
 
-        # 3. Lever
-        lev_url = f"https://api.lever.co/v0/postings/{slug}?mode=json"
-        resp = await _fetch(lev_url)
+    async def _probe_lever(slug: str) -> Optional[Dict[str, Any]]:
+        resp = await _fetch(f"https://api.lever.co/v0/postings/{slug}?mode=json")
         if resp and resp.status_code == 200:
             jobs = resp.json() if isinstance(resp.json(), list) else []
             if jobs:
@@ -94,6 +92,13 @@ async def probe_ats_jobs(
                     "notable_roles": notable,
                     "source_url": f"https://jobs.lever.co/{slug}",
                 }
+        return None
+
+    for slug in slugs[:2]:
+        results = await asyncio.gather(_probe_greenhouse(slug), _probe_ashby(slug), _probe_lever(slug))
+        for hit in results:
+            if hit:
+                return hit
 
     return {"ats_provider": None, "total_jobs": 0, "notable_roles": [], "source_url": ""}
 
@@ -337,14 +342,26 @@ async def run_company_signal_radar(
         return {"domain": clean_dom, "evidence_ledger": [], "signals_summary": ""}
 
     now_iso = datetime.now(timezone.utc).isoformat()
-    async with httpx.AsyncClient(timeout=4.5, follow_redirects=True) as client:
+    async with httpx.AsyncClient(timeout=3.5, follow_redirects=True) as client:
         ats_task = probe_ats_jobs(clean_dom, company_name, client=client)
         rdap_task = probe_rdap_domain(clean_dom, client=client)
         crt_task = probe_crtsh_subdomains(clean_dom, client=client)
         gleif_task = probe_gleif_entity(company_name or clean_dom.split(".")[0], client=client)
         aeo_task = audit_aeo_and_site_health(clean_dom, html=html) if include_aeo else asyncio.sleep(0, result={})
 
-        ats, rdap, crt, gleif, aeo = await asyncio.gather(ats_task, rdap_task, crt_task, gleif_task, aeo_task)
+        try:
+            ats, rdap, crt, gleif, aeo = await asyncio.wait_for(
+                asyncio.gather(ats_task, rdap_task, crt_task, gleif_task, aeo_task),
+                timeout=4.5,
+            )
+        except Exception:
+            ats, rdap, crt, gleif, aeo = (
+                {"ats_provider": None, "total_jobs": 0, "notable_roles": [], "source_url": ""},
+                {},
+                {},
+                {},
+                {},
+            )
 
     evidence: List[Dict[str, Any]] = []
     summary_parts: List[str] = []

@@ -25,7 +25,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, pollBackgroundJob } from "@/lib/api";
 
 type InputMode = "url" | "text" | "file";
 
@@ -97,8 +97,10 @@ export default function DashboardOverviewPage() {
     setAutopilotResult(null);
     setAutoSteps(INITIAL_AUTO_STEPS.map((s) => ({ ...s, status: "pending" })));
 
+    let activeStepId: AutoStep["id"] = "ingest";
     try {
       // 1. Ingest business context
+      activeStepId = "ingest";
       updateStep("ingest", "running");
       const form = new FormData();
       if (websiteUrl.trim()) form.append("urls", websiteUrl.trim());
@@ -108,10 +110,12 @@ export default function DashboardOverviewPage() {
         method: "POST",
         body: form,
         isFormData: true,
+        preferDirect: true,
       });
       updateStep("ingest", "done");
 
       // 2. Auto-answer AI cross-questions using smart suggestions & lock ICP
+      activeStepId = "icp";
       updateStep("icp", "running");
       const autoAnswers = (profile.cross_questions || []).map((q: any) => ({
         id: q.id,
@@ -122,10 +126,12 @@ export default function DashboardOverviewPage() {
       const lockedProfile = await apiRequest<any>(`/api/v1/context/${profile.id}/answer`, {
         method: "POST",
         body: JSON.stringify({ answers: autoAnswers, lock_immediately: true }),
+        preferDirect: true,
       });
       updateStep("icp", "done");
 
-      // 3. Create campaign & run autopilot (leads + AI drafts + auto-launch if inbox active)
+      // 3. Create campaign & run autopilot (async background job with live stage polling)
+      activeStepId = "leads";
       updateStep("leads", "running");
       const rawName =
         lockedProfile.business_summary?.company_name && lockedProfile.business_summary.company_name !== "Unknown"
@@ -144,15 +150,36 @@ export default function DashboardOverviewPage() {
         .map((s) => s.trim())
         .filter(Boolean);
 
-      // Update draft/launch progress smoothly while backend executes
-      const autoRes = await apiRequest<any>(`/api/v1/campaigns/${createdCampaign.id}/autopilot`, {
+      const autoStart = await apiRequest<any>(`/api/v1/campaigns/${createdCampaign.id}/autopilot`, {
         method: "POST",
         body: JSON.stringify({
           seed_domains: seeds,
           lead_limit: 5,
           auto_launch: true,
+          async_mode: true,
         }),
+        preferDirect: true,
       });
+
+      const autoRes =
+        autoStart?.mode === "async" && autoStart?.job_id
+          ? await pollBackgroundJob<any>(autoStart.job_id, {
+              onProgress: (job) => {
+                const stage = job.result_meta?.stage;
+                if (stage === "drafts") {
+                  activeStepId = "drafts";
+                  updateStep("leads", "done");
+                  updateStep("drafts", "running");
+                } else if (stage === "launch" || stage === "completed") {
+                  activeStepId = "launch";
+                  updateStep("leads", "done");
+                  updateStep("drafts", "done");
+                  updateStep("launch", "running");
+                }
+              },
+            })
+          : autoStart;
+
       updateStep("leads", "done");
       updateStep("drafts", "done");
       updateStep("launch", autoRes.needs_inbox ? "pending" : "done");
@@ -165,9 +192,11 @@ export default function DashboardOverviewPage() {
         launched: Boolean(autoRes.launch),
         sentNow: autoRes.queue_dispatch?.sent || 0,
         needsInbox: Boolean(autoRes.needs_inbox),
+        audienceNotice: autoRes.audience_notice || autoRes.discovery?.audience_notice || "",
       });
       await refreshDashboard();
     } catch (err: any) {
+      updateStep(activeStepId, "error");
       setAutopilotError(err.message || "Autopilot paused. Try again or use step-by-step mode.");
     } finally {
       setRunningAutopilot(false);
@@ -364,7 +393,7 @@ export default function DashboardOverviewPage() {
           </form>
 
           <AnimatePresence>
-            {(runningAutopilot || autopilotResult) && (
+            {(runningAutopilot || autopilotResult || autoSteps.some((s) => s.status !== "pending")) && (
               <motion.div
                 initial={reduceMotion ? false : { opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -381,6 +410,8 @@ export default function DashboardOverviewPage() {
                           ? "border-[#14121B] bg-[#E2FCEF] text-[#055C42]"
                           : s.status === "running"
                           ? "border-[#14121B] bg-[#FFD22B] text-[#14121B]"
+                          : s.status === "error"
+                          ? "border-[#BE123C] bg-[#FFF0F3] text-[#9F1239]"
                           : "border-[#14121B]/15 bg-white text-[#635F75]"
                       }`}
                     >
@@ -388,6 +419,8 @@ export default function DashboardOverviewPage() {
                         <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#055C42]" />
                       ) : s.status === "running" ? (
                         <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#14121B]" />
+                      ) : s.status === "error" ? (
+                        <div className="h-2.5 w-2.5 rounded-full bg-[#BE123C] shrink-0" />
                       ) : (
                         <div className="h-2 w-2 rounded-full bg-[#635F75]/40 shrink-0" />
                       )}
@@ -423,6 +456,11 @@ export default function DashboardOverviewPage() {
                       ? `Campaign launched cleanly across connected inboxes (${autopilotResult.sentNow} sent immediately).`
                       : "Connect your Gmail or Subdomain inbox to start sending this sequence automatically."}
                   </p>
+                  {autopilotResult.audienceNotice && (
+                    <p className="text-xs font-bold text-[#14121B] mt-2 rounded-lg border border-[#14121B]/25 bg-[#FFF7D6] px-2.5 py-1.5">
+                      {autopilotResult.audienceNotice}
+                    </p>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-2 shrink-0">
                   {autopilotResult.needsInbox && (

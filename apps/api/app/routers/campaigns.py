@@ -22,9 +22,10 @@ from app.services.llm_router import (
 )
 from app.services.verifier import verify_email_batch
 from app.workers.q_mail_io import dispatch_due_emails
-from app.workers.shared import compute_next_window_time
+from app.workers.shared import compute_next_window_time, update_job_status
 
 router = APIRouter(prefix="/campaigns", tags=["Campaigns & Sequencer"])
+_ACTIVE_AUTOPILOT_TASKS: set[asyncio.Task] = set()
 
 DEFAULT_CUSTOM_PROMPT = """Write a concise, peer-level cold email to {{first_name}} ({{job_title}}) at {{company_name}}.
 Reference what {{company_name}} does based on: {{company_summary}}
@@ -116,6 +117,7 @@ class AutopilotCampaignRequest(BaseModel):
     seed_domains: List[str] = Field(default_factory=list, max_length=25)
     lead_limit: int = Field(default=5, ge=1, le=25)
     auto_launch: bool = True
+    async_mode: bool = False
 
 
 class OptimizePromptRequest(BaseModel):
@@ -331,7 +333,7 @@ async def discover_campaign_leads(
     async with get_db_connection(auth.workspace_id) as conn:
         row = await conn.fetchrow(
             """
-            SELECT c.id, bp.icp_blueprint, bp.is_icp_locked, bp.business_summary
+            SELECT c.id, bp.icp_blueprint, bp.is_icp_locked, bp.business_summary, bp.source_urls
             FROM campaigns c
             JOIN business_profiles bp ON bp.id = c.business_profile_id
             WHERE c.id = $1::uuid AND c.workspace_id = $2::uuid
@@ -348,6 +350,11 @@ async def discover_campaign_leads(
             json.loads(row["business_summary"])
             if isinstance(row["business_summary"], str)
             else (row["business_summary"] or {})
+        )
+        source_urls = (
+            json.loads(row["source_urls"])
+            if isinstance(row["source_urls"], str)
+            else (row["source_urls"] or [])
         )
 
         ws = await conn.fetchrow("SELECT byok_keys_encrypted FROM workspaces WHERE id = $1::uuid", auth.workspace_id)
@@ -387,6 +394,7 @@ async def discover_campaign_leads(
         byok_keys=byok,
         seed_domains=payload.seed_domains,
         limit=payload.limit,
+        source_urls=source_urls,
     )
     raw_leads = discovery["leads"]
     emails = [l["email"] for l in raw_leads]
@@ -456,6 +464,8 @@ async def discover_campaign_leads(
         "mode": "sync",
         "query_spec": discovery["query_spec"],
         "sources_used": discovery["sources_used"],
+        "audience_mode": discovery.get("audience_mode", "B2B"),
+        "audience_notice": discovery.get("audience_notice", ""),
         "discovered": len(raw_leads),
         "inserted": inserted,
         "skipped_suppressed": suppressed_count,
@@ -1361,6 +1371,110 @@ async def process_campaign_queue(campaign_id: str, auth: AuthContext = Depends(g
     }
 
 
+async def _execute_autopilot_pipeline(
+    campaign_id: str,
+    campaign_name: str,
+    lead_count: int,
+    draft_count: int,
+    active_inboxes: int,
+    payload: AutopilotCampaignRequest,
+    auth: AuthContext,
+    job_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    discovery_result: Optional[Dict[str, Any]] = None
+    if job_id:
+        await update_job_status(
+            job_id,
+            "RUNNING",
+            processed_items=0,
+            total_items=3,
+            result_meta={"stage": "leads", "campaign_id": campaign_id, "campaign_name": campaign_name},
+        )
+
+    if int(lead_count or 0) == 0:
+        discovery_result = await discover_campaign_leads(
+            campaign_id=campaign_id,
+            payload=DiscoverLeadsRequest(
+                seed_domains=payload.seed_domains,
+                limit=payload.lead_limit,
+                async_mode=False,
+            ),
+            auth=auth,
+        )
+
+    if job_id:
+        await update_job_status(
+            job_id,
+            "RUNNING",
+            processed_items=1,
+            total_items=3,
+            result_meta={
+                "stage": "drafts",
+                "campaign_id": campaign_id,
+                "campaign_name": campaign_name,
+                "discovery": discovery_result,
+            },
+        )
+
+    drafts_result: Optional[Dict[str, Any]] = None
+    if int(draft_count or 0) == 0:
+        drafts_result = await generate_campaign_drafts(
+            campaign_id=campaign_id,
+            payload=GenerateDraftsRequest(
+                sample_only=True,
+                sample_size=payload.lead_limit,
+                async_mode=False,
+            ),
+            auth=auth,
+        )
+
+    drafts_generated = drafts_result.get("drafts_count", 0) if drafts_result else int(draft_count or 0)
+    if job_id:
+        await update_job_status(
+            job_id,
+            "RUNNING",
+            processed_items=2,
+            total_items=3,
+            result_meta={
+                "stage": "launch",
+                "campaign_id": campaign_id,
+                "campaign_name": campaign_name,
+                "discovery": discovery_result,
+                "drafts_generated": drafts_generated,
+            },
+        )
+
+    launch_result: Optional[Dict[str, Any]] = None
+    queue_result: Optional[Dict[str, Any]] = None
+    needs_inbox = int(active_inboxes or 0) == 0
+    if payload.auto_launch and not needs_inbox:
+        try:
+            launch_result = await launch_campaign(campaign_id=campaign_id, auth=auth)
+            queue_result = await dispatch_due_emails({})
+        except HTTPException:
+            pass
+
+    final_result = {
+        "campaign_id": campaign_id,
+        "campaign_name": campaign_name,
+        "discovery": discovery_result,
+        "audience_notice": (discovery_result or {}).get("audience_notice", ""),
+        "drafts_generated": drafts_generated,
+        "launch": launch_result,
+        "queue_dispatch": queue_result,
+        "needs_inbox": needs_inbox,
+    }
+    if job_id:
+        await update_job_status(
+            job_id,
+            "COMPLETED",
+            processed_items=3,
+            total_items=3,
+            result_meta={"stage": "completed", **final_result},
+        )
+    return final_result
+
+
 @router.post("/{campaign_id}/autopilot")
 async def run_campaign_autopilot(
     campaign_id: str,
@@ -1395,49 +1509,56 @@ async def run_campaign_autopilot(
             auth.workspace_id,
         )
 
-    discovery_result: Optional[Dict[str, Any]] = None
-    if int(lead_count or 0) == 0:
-        discovery_result = await discover_campaign_leads(
-            campaign_id=campaign_id,
-            payload=DiscoverLeadsRequest(
-                seed_domains=payload.seed_domains,
-                limit=payload.lead_limit,
-                async_mode=False,
-            ),
-            auth=auth,
-        )
+        if payload.async_mode:
+            job = await conn.fetchrow(
+                """
+                INSERT INTO background_jobs (workspace_id, queue_name, job_type, entity_id, status, total_items, result_meta)
+                VALUES ($1::uuid, 'q_realtime', 'autopilot', $2::uuid, 'RUNNING', 3, $3::jsonb)
+                RETURNING id
+                """,
+                auth.workspace_id,
+                campaign_id,
+                json.dumps({"stage": "leads", "campaign_id": campaign_id, "campaign_name": camp["name"]}),
+            )
+            job_id = str(job["id"])
 
-    drafts_result: Optional[Dict[str, Any]] = None
-    if int(draft_count or 0) == 0:
-        drafts_result = await generate_campaign_drafts(
-            campaign_id=campaign_id,
-            payload=GenerateDraftsRequest(
-                sample_only=True,
-                sample_size=payload.lead_limit,
-                async_mode=False,
-            ),
-            auth=auth,
-        )
+    if payload.async_mode:
+        async def _runner() -> None:
+            try:
+                await _execute_autopilot_pipeline(
+                    campaign_id=campaign_id,
+                    campaign_name=camp["name"],
+                    lead_count=int(lead_count or 0),
+                    draft_count=int(draft_count or 0),
+                    active_inboxes=int(active_inboxes or 0),
+                    payload=payload,
+                    auth=auth,
+                    job_id=job_id,
+                )
+            except HTTPException as exc:
+                await update_job_status(job_id, "FAILED", error_message=str(exc.detail)[:500])
+            except Exception as exc:
+                await update_job_status(job_id, "FAILED", error_message=f"{type(exc).__name__}: {str(exc)[:460]}")
 
-    launch_result: Optional[Dict[str, Any]] = None
-    queue_result: Optional[Dict[str, Any]] = None
-    needs_inbox = int(active_inboxes or 0) == 0
-    if payload.auto_launch and not needs_inbox:
-        try:
-            launch_result = await launch_campaign(campaign_id=campaign_id, auth=auth)
-            queue_result = await dispatch_due_emails({})
-        except HTTPException:
-            pass
+        task = asyncio.create_task(_runner(), name=f"autopilot_{campaign_id}_{job_id}")
+        _ACTIVE_AUTOPILOT_TASKS.add(task)
+        task.add_done_callback(_ACTIVE_AUTOPILOT_TASKS.discard)
+        return {
+            "mode": "async",
+            "job_id": job_id,
+            "campaign_id": campaign_id,
+            "campaign_name": camp["name"],
+        }
 
-    return {
-        "campaign_id": campaign_id,
-        "campaign_name": camp["name"],
-        "discovery": discovery_result,
-        "drafts_generated": drafts_result.get("drafts_count", 0) if drafts_result else int(draft_count or 0),
-        "launch": launch_result,
-        "queue_dispatch": queue_result,
-        "needs_inbox": needs_inbox,
-    }
+    return await _execute_autopilot_pipeline(
+        campaign_id=campaign_id,
+        campaign_name=camp["name"],
+        lead_count=int(lead_count or 0),
+        draft_count=int(draft_count or 0),
+        active_inboxes=int(active_inboxes or 0),
+        payload=payload,
+        auth=auth,
+    )
 
 
 @router.post("/{campaign_id}/optimize-prompt")

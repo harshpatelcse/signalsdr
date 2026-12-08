@@ -28,7 +28,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, pollBackgroundJob } from "@/lib/api";
 import { trackEvent } from "@/lib/analytics";
 
 const DYNAMIC_VARIABLES = [
@@ -174,6 +174,7 @@ export default function CampaignStudioPage() {
       const res = await apiRequest<any>(`/api/v1/campaigns/${campaignId}/generate-drafts`, {
         method: "POST",
         body: JSON.stringify({ sample_only: sampleOnly, sample_size: 5 }),
+        preferDirect: true,
       });
       setFeedback(
         `Generated ${res.drafts_count || 0} personalized emails across your sequence steps.`
@@ -204,6 +205,7 @@ export default function CampaignStudioPage() {
     try {
       await apiRequest(`/api/v1/campaigns/${campaignId}/drafts/regenerate-lead/${leadId}`, {
         method: "POST",
+        preferDirect: true,
       });
       setFeedback("Regenerated personalized sequence for prospect.");
       await loadAll();
@@ -276,17 +278,26 @@ export default function CampaignStudioPage() {
     setFeedback("");
     try {
       await handleSave();
-      const res = await apiRequest<any>(`/api/v1/campaigns/${campaignId}/autopilot`, {
+      const autoStart = await apiRequest<any>(`/api/v1/campaigns/${campaignId}/autopilot`, {
         method: "POST",
-        body: JSON.stringify({ lead_limit: 5, auto_launch: true }),
+        body: JSON.stringify({ lead_limit: 5, auto_launch: true, async_mode: true }),
+        preferDirect: true,
       });
+      const res =
+        autoStart?.mode === "async" && autoStart?.job_id
+          ? await pollBackgroundJob<any>(autoStart.job_id)
+          : autoStart;
       const leadMsg = res.discovery ? `${res.discovery.inserted} leads discovered` : "existing leads ready";
       const launchMsg = res.launch
         ? `launched (${res.queue_dispatch?.sent || 0} sent immediately)`
         : res.needs_inbox
         ? "connect an email in Connected Emails to launch"
         : "ready to launch";
-      setFeedback(`Auto-complete finished: ${leadMsg}, ${res.drafts_generated} drafts ready — ${launchMsg}.`);
+      const notice = res.audience_notice || res.discovery?.audience_notice || "";
+      setFeedback(
+        `Auto-complete finished: ${leadMsg}, ${res.drafts_generated} drafts ready — ${launchMsg}.` +
+          (notice ? ` Note: ${notice}` : "")
+      );
       await loadAll();
     } catch (err: any) {
       setError(err.message || "Auto-run failed.");
@@ -305,6 +316,7 @@ export default function CampaignStudioPage() {
         {
           method: "POST",
           body: JSON.stringify({ prompt_template: customPrompt }),
+          preferDirect: true,
         }
       );
       setCustomPrompt(res.optimized_prompt);

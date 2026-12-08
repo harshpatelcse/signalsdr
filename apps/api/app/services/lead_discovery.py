@@ -93,11 +93,142 @@ def parse_csv_leads(csv_bytes: bytes, column_mapping: Optional[Dict[str, str]] =
     }
 
 
-def translate_icp_to_queries(icp_blueprint: Dict[str, Any]) -> Dict[str, Any]:
-    titles = icp_blueprint.get("buyer_personas") or ["Founder", "Head of Growth"]
-    industries = icp_blueprint.get("target_industries") or ["B2B SaaS"]
-    geographies = icp_blueprint.get("geographies") or ["United States"]
-    keywords = icp_blueprint.get("search_keywords") or industries
+CONSUMER_OR_COMPETITOR_EDUCATION_DOMAINS = {
+    "coursera.org", "codecademy.com", "khanacademy.org", "udemy.com", "edx.org",
+    "udacity.com", "pluralsight.com", "datacamp.com", "brilliant.org", "duolingo.com",
+    "leetcode.com", "hackerrank.com", "geeksforgeeks.org", "w3schools.com",
+    "freecodecamp.org", "scaler.com", "upgrad.com", "simplilearn.com", "skillshare.com",
+}
+
+INDIVIDUAL_AUDIENCE_TERMS = (
+    "student", "students", "cs student", "cs students", "college student",
+    "undergraduate", "undergraduates", "learner", "learners", "job seeker",
+    "job seekers", "candidate", "candidates", "freelancer", "freelancers",
+    "consumer", "consumers", "b2c",
+)
+
+ORG_ROLE_QUALIFIERS = (
+    "dean", "chair", "head", "director", "professor", "faculty", "president",
+    "organizer", "coordinator", "lead", "founder", "vp", "manager", "advisor",
+    "counselor", "placement", "club", "chapter", "society", "department",
+)
+
+
+def extract_own_domains(
+    business_summary: Optional[Dict[str, Any]] = None,
+    source_urls: Optional[List[str]] = None,
+) -> Set[str]:
+    domains: Set[str] = set()
+    for raw in source_urls or []:
+        s = str(raw or "").strip().lower()
+        if not s:
+            continue
+        parsed = urlparse(s if s.startswith("http") else f"https://{s}")
+        dom = parsed.netloc.lower().lstrip("www.")
+        if dom and "." in dom:
+            domains.add(dom)
+    bs = business_summary or {}
+    for key in ("website", "domain", "company_domain"):
+        val = str(bs.get(key) or "").strip().lower()
+        if val:
+            parsed = urlparse(val if val.startswith("http") else f"https://{val}")
+            dom = parsed.netloc.lower().lstrip("www.")
+            if dom and "." in dom:
+                domains.add(dom)
+    return domains
+
+
+def detect_audience_scope(
+    icp_blueprint: Dict[str, Any],
+    business_summary: Optional[Dict[str, Any]] = None,
+) -> Tuple[str, str]:
+    """
+    Detects whether the locked ICP targets B2B companies or B2C/student individuals.
+    When an individual/student audience is detected, pivots B2B outreach toward
+    institutional/campus partners rather than scraping personal consumer emails
+    or matching competitor education platforms.
+    """
+    explicit = str(icp_blueprint.get("audience_mode") or "").strip().upper()
+    personas = [str(p).strip().lower() for p in (icp_blueprint.get("buyer_personas") or [])]
+    has_individual_persona = any(
+        any(term in p for term in INDIVIDUAL_AUDIENCE_TERMS)
+        and not any(q in p for q in ORG_ROLE_QUALIFIERS)
+        for p in personas
+    )
+    if explicit in ("B2C_INDIVIDUAL", "B2B2C_PARTNERS") or has_individual_persona:
+        mode = explicit if explicit in ("B2C_INDIVIDUAL", "B2B2C_PARTNERS") else "B2B2C_PARTNERS"
+        notice = (
+            "Your target audience is individual/student end-users. SignalSDR is a B2B outbound engine "
+            "(it does not scrape personal @gmail.com student accounts), so discovery targets B2B student "
+            "distribution partners (university CS departments, coding clubs, hackathon orgs & bootcamps) "
+            "and filters out competing EdTech platforms. For direct student signups, use Import CSV in Leads."
+        )
+        return mode, notice
+    return "B2B", ""
+
+
+def is_excluded_target_domain(
+    domain: str,
+    company_name: str = "",
+    match_reason: str = "",
+    own_domains: Optional[Set[str]] = None,
+    icp_blueprint: Optional[Dict[str, Any]] = None,
+    business_summary: Optional[Dict[str, Any]] = None,
+    audience_mode: str = "B2B",
+) -> bool:
+    dom = (domain or "").strip().lower().lstrip("www.")
+    if not dom or "." not in dom:
+        return True
+    for own in own_domains or set():
+        if dom == own or dom.endswith("." + own):
+            return True
+
+    sender_blob = " ".join(
+        [
+            str((business_summary or {}).get("company_name") or ""),
+            str((business_summary or {}).get("product_summary") or ""),
+            " ".join(str(x) for x in ((icp_blueprint or {}).get("excluded_competitor_keywords") or [])),
+        ]
+    ).lower()
+
+    is_ed_sender = any(
+        k in sender_blob
+        for k in ("student", "coding", "course", "tutorial", "roadmap", "learn", "education", "edtech", "skill", "bootcamp", "quiz")
+    )
+    if audience_mode != "B2B" or is_ed_sender:
+        if any(dom == bad or dom.endswith("." + bad) for bad in CONSUMER_OR_COMPETITOR_EDUCATION_DOMAINS):
+            return True
+
+    excl_kws = [
+        str(k).strip().lower()
+        for k in ((icp_blueprint or {}).get("excluded_competitor_keywords") or [])
+        if str(k).strip()
+    ]
+    cand_blob = f"{dom} {company_name} {match_reason}".lower()
+    if any(kw in cand_blob for kw in excl_kws):
+        return True
+
+    own_name = str((business_summary or {}).get("company_name") or "").strip().lower()
+    if own_name and len(own_name) >= 3 and own_name in company_name.lower():
+        return True
+
+    return False
+
+
+def translate_icp_to_queries(
+    icp_blueprint: Dict[str, Any],
+    audience_mode: str = "B2B",
+) -> Dict[str, Any]:
+    if audience_mode != "B2B":
+        titles = ["CS Club President", "Department Chair", "Hackathon Organizer", "Career Services Director"]
+        industries = ["University Computer Science Department", "Student Coding Club", "College Hackathon", "Coding Bootcamp"]
+        geographies = icp_blueprint.get("geographies") or ["Worldwide"]
+        keywords = ["university computer science club", "ACM student chapter", "college hackathon", "coding bootcamp"]
+    else:
+        titles = icp_blueprint.get("buyer_personas") or ["Founder", "Head of Growth"]
+        industries = icp_blueprint.get("target_industries") or ["B2B SaaS"]
+        geographies = icp_blueprint.get("geographies") or ["United States"]
+        keywords = icp_blueprint.get("search_keywords") or industries
     size = icp_blueprint.get("company_size") or {}
     min_emp = int(size.get("min_employees") or 10)
     max_emp = int(size.get("max_employees") or 250)
@@ -200,7 +331,7 @@ async def _discover_github_companies(query_spec: Dict[str, Any], limit: int = 5)
     out: List[Dict[str, Any]] = []
     seen_domains: Set[str] = set()
     try:
-        async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=4.5, follow_redirects=True) as client:
             resp = await client.get(
                 "https://api.github.com/search/repositories",
                 params={"q": f"{keywords} stars:>80", "sort": "stars", "per_page": min(limit + 3, 8)},
@@ -209,6 +340,7 @@ async def _discover_github_companies(query_spec: Dict[str, Any], limit: int = 5)
             if resp.status_code != 200:
                 return []
             items = resp.json().get("items") or []
+            candidates: List[Tuple[Dict[str, Any], Dict[str, Any], str]] = []
             for repo in items:
                 owner = repo.get("owner") or {}
                 if owner.get("type") != "Organization":
@@ -218,21 +350,28 @@ async def _discover_github_companies(query_spec: Dict[str, Any], limit: int = 5)
                 if not dom or "." not in dom or dom in seen_domains or "github.com" in dom:
                     continue
                 seen_domains.add(dom)
-                org_email = ""
-                login = owner.get("login")
-                if login:
-                    try:
-                        org_resp = await client.get(
-                            f"https://api.github.com/orgs/{login}",
-                            headers={"User-Agent": "SignalSDR/1.0", "Accept": "application/vnd.github+json"},
-                        )
-                        if org_resp.status_code == 200:
-                            odata = org_resp.json()
-                            raw_em = str(odata.get("email") or "").strip().lower()
-                            if "@" in raw_em and not raw_em.endswith(("example.com", ".example")):
-                                org_email = raw_em
-                    except Exception:
-                        pass
+                candidates.append((repo, owner, dom))
+                if len(candidates) >= limit:
+                    break
+
+            async def _fetch_org_email(login: Optional[str]) -> str:
+                if not login:
+                    return ""
+                try:
+                    org_resp = await client.get(
+                        f"https://api.github.com/orgs/{login}",
+                        headers={"User-Agent": "SignalSDR/1.0", "Accept": "application/vnd.github+json"},
+                    )
+                    if org_resp.status_code == 200:
+                        raw_em = str(org_resp.json().get("email") or "").strip().lower()
+                        if "@" in raw_em and not raw_em.endswith(("example.com", ".example")):
+                            return raw_em
+                except Exception:
+                    pass
+                return ""
+
+            org_emails = await asyncio.gather(*[_fetch_org_email(owner.get("login")) for _, owner, _ in candidates])
+            for (repo, owner, dom), org_email in zip(candidates, org_emails):
                 out.append(
                     {
                         "company_name": str(owner.get("login") or dom.split(".")[0]).capitalize(),
@@ -241,10 +380,9 @@ async def _discover_github_companies(query_spec: Dict[str, Any], limit: int = 5)
                         "match_reason": f"Open-source / B2B org found via GitHub matching '{keywords}': {str(repo.get('description') or '')[:110]}",
                         "known_email": org_email,
                         "from_github": True,
+                        "from_ai": False,
                     }
                 )
-                if len(out) >= limit:
-                    break
     except Exception:
         return []
     return out
@@ -276,7 +414,8 @@ async def _discover_clearbit_companies(query_spec: Dict[str, Any], limit: int = 
                             "domain": dom,
                             "target_job_title": (query_spec.get("titles") or ["Head of Growth"])[0],
                             "match_reason": f"Matched B2B company directory profile ({name or dom}) for '{term}'.",
-                            "from_ai": True,
+                            "from_directory": True,
+                            "from_ai": False,
                         }
                     )
                     if len(out) >= limit:
@@ -313,7 +452,8 @@ async def _discover_hn_companies(query_spec: Dict[str, Any], limit: int = 4) -> 
                         "domain": dom,
                         "target_job_title": (query_spec.get("titles") or ["Founder"])[0],
                         "match_reason": f"Matched Show-HN launch ({str(hit.get('title') or '')[:90]}) for '{keywords}'.",
-                        "from_ai": True,
+                        "from_directory": True,
+                        "from_ai": False,
                     }
                 )
                 if len(out) >= limit:
@@ -365,7 +505,7 @@ async def _discover_osm_local_companies(query_spec: Dict[str, Any], limit: int =
                         "target_job_title": (query_spec.get("titles") or ["Founder"])[0],
                         "match_reason": f"Local/regional B2B business discovered via OpenStreetMap ({name}).",
                         "known_email": str(tags.get("email") or tags.get("contact:email") or "").strip().lower(),
-                        "from_ai": True,
+                        "from_ai": False,
                     }
                 )
                 if len(out) >= limit:
@@ -380,36 +520,58 @@ async def _ai_discover_target_companies(
     business_summary: Dict[str, Any],
     byok_keys: Optional[Dict[str, str]] = None,
     count: int = 10,
+    own_domains: Optional[Set[str]] = None,
+    audience_mode: str = "B2B",
 ) -> List[Dict[str, Any]]:
     """
-    Uses AI to identify real B2B target companies matching the exact problem & solution
-    described in the locked ICP & business profile.
+    Uses AI to identify real B2B target companies (or B2B student/community partner organizations
+    when end-users are students/individuals) while explicitly excluding direct competitors.
     """
-    problem = icp_blueprint.get("primary_pain_point") or "Manual, inefficient B2B workflows"
+    problem = icp_blueprint.get("primary_pain_point") or "Manual, inefficient workflows"
     solution = icp_blueprint.get("value_proposition") or business_summary.get("product_summary") or ""
+    own_name = business_summary.get("company_name") or "Our company"
     industries = icp_blueprint.get("target_industries") or ["B2B SaaS"]
     geographies = icp_blueprint.get("geographies") or ["United States"]
     personas = icp_blueprint.get("buyer_personas") or ["Founder", "Head of Growth"]
+    excluded_kws = icp_blueprint.get("excluded_competitor_keywords") or []
 
-    system = "You are a B2B lead researcher. Identify real companies with valid public websites that fit the buyer problem and solution."
+    partner_guidance = ""
+    if audience_mode != "B2B":
+        partner_guidance = (
+            "\nAUDIENCE PIVOT (B2B2C DISTRIBUTION PARTNERS): Because the end-users are individual students/consumers, "
+            "DO NOT list consumer EdTech platforms or competitors (NO Coursera, Codecademy, Khan Academy, Udemy, edX, LeetCode). "
+            "Instead, list ONLY real student-facing organizations/institutions that host or guide that audience — e.g., "
+            "University Computer Science student clubs (ACM/IEEE/GDSC chapters), college hackathon organizations (like HackMIT, TreeHacks, MHacks), "
+            "university CS departments/career centers, or technical training bootcamps with real organization domains."
+        )
+
+    system = (
+        "You are a B2B outbound researcher. Identify real target buyer or partner organizations with valid public websites "
+        "and NEVER suggest direct competitors or platforms offering a similar solution."
+    )
     user = f"""
-Based on this problem and solution, list {min(count, 12)} real B2B companies that match the Ideal Customer Profile.
-Only include real, well-known or verifiable companies with accurate primary domain names (no fake or made-up domains).
+Based on this offer, list {min(count, 12)} real target organizations that should BUY or PARTNER with us.
+CRITICAL RULES:
+1. NEVER return direct competitors or companies selling a similar product/platform as OUR COMPANY ({own_name}).
+2. NEVER return our own domain ({sorted(own_domains or [])}).
+3. Every domain must be a real, verifiable organization whose decision-maker or coordinator genuinely wants to evaluate or distribute our solution.{partner_guidance}
 
+OUR COMPANY: {own_name}
 PROBLEM WE SOLVE: {problem}
 OUR SOLUTION: {solution}
-TARGET INDUSTRIES: {json.dumps(industries)}
+TARGET BUYER / PARTNER INDUSTRIES: {json.dumps(industries)}
 TARGET GEOGRAPHIES: {json.dumps(geographies)}
-BUYER PERSONAS: {json.dumps(personas)}
+TARGET PERSONAS / ROLES: {json.dumps(personas)}
+EXCLUDED COMPETITOR CATEGORIES: {json.dumps(excluded_kws)}
 
 Output JSON:
 {{
   "companies": [
     {{
       "company_name": "string",
-      "domain": "example.com",
-      "target_job_title": "VP of Sales",
-      "match_reason": "1-sentence explanation of why they have this problem and fit our solution"
+      "domain": "example.org",
+      "target_job_title": "CS Club President or VP of Sales",
+      "match_reason": "1-sentence explanation of why they are a BUYER/PARTNER (not a competitor)"
     }}
   ]
 }}
@@ -425,12 +587,25 @@ Output JSON:
             dom = re.sub(r"^https?://", "", dom).split("/")[0].lstrip("www.")
             if not dom or "." not in dom or dom in blocked_domains or dom.endswith(blocked_tlds):
                 continue
+            cname = str(c.get("company_name") or dom.split(".")[0].capitalize()).strip()
+            reason = str(c.get("match_reason") or "").strip()
+            if is_excluded_target_domain(
+                dom,
+                company_name=cname,
+                match_reason=reason,
+                own_domains=own_domains,
+                icp_blueprint=icp_blueprint,
+                business_summary=business_summary,
+                audience_mode=audience_mode,
+            ):
+                continue
             cleaned.append(
                 {
-                    "company_name": str(c.get("company_name") or dom.split(".")[0].capitalize()).strip(),
+                    "company_name": cname,
                     "domain": dom,
                     "target_job_title": str(c.get("target_job_title") or personas[0]).strip(),
-                    "match_reason": str(c.get("match_reason") or "").strip(),
+                    "match_reason": reason,
+                    "from_ai": True,
                 }
             )
         return cleaned
@@ -567,6 +742,10 @@ async def _open_source_web_discovery(
     ai_companies: List[Dict[str, Any]],
     hunter_key: str = "",
     max_results: int = 20,
+    own_domains: Optional[Set[str]] = None,
+    icp_blueprint: Optional[Dict[str, Any]] = None,
+    business_summary: Optional[Dict[str, Any]] = None,
+    audience_mode: str = "B2B",
 ) -> List[Dict[str, Any]]:
     domain_meta: Dict[str, Dict[str, Any]] = {}
 
@@ -583,7 +762,7 @@ async def _open_source_web_discovery(
     for c in ai_companies:
         dom = c["domain"]
         if dom not in domain_meta:
-            domain_meta[dom] = {**c, "from_ai": True}
+            domain_meta[dom] = {"from_ai": False, **c}
         elif c.get("known_email") and not domain_meta[dom].get("known_email"):
             domain_meta[dom]["known_email"] = c["known_email"]
 
@@ -593,7 +772,7 @@ async def _open_source_web_discovery(
         }
         for q in query_spec["web_queries"][:2]:
             try:
-                async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+                async with httpx.AsyncClient(timeout=4.5, follow_redirects=True) as client:
                     resp = await client.get(f"https://html.duckduckgo.com/html/?q={quote_plus(q)}", headers=headers)
                     if resp.status_code == 200:
                         soup = BeautifulSoup(resp.text, "html.parser")
@@ -605,22 +784,37 @@ async def _open_source_web_discovery(
                                     bad in netloc
                                     for bad in ("linkedin.com", "facebook.com", "twitter.com", "x.com", "wikipedia.org", "duckduckgo.com", "youtube.com")
                                 ):
+                                    if is_excluded_target_domain(
+                                        netloc,
+                                        own_domains=own_domains,
+                                        icp_blueprint=icp_blueprint,
+                                        business_summary=business_summary,
+                                        audience_mode=audience_mode,
+                                    ):
+                                        continue
                                     if netloc not in domain_meta:
                                         domain_meta[netloc] = {"company_name": netloc.split(".")[0].capitalize(), "from_ai": False}
             except Exception:
                 continue
 
     default_title = query_spec["titles"][0] if query_spec["titles"] else "Decision Maker"
-    sem = asyncio.Semaphore(4)
-    async with httpx.AsyncClient(timeout=5.0, follow_redirects=True) as shared_client:
+    sem = asyncio.Semaphore(5)
+    domain_cap = min(max(max_results + 3, 6), 10)
+    async with httpx.AsyncClient(timeout=4.0, follow_redirects=True) as shared_client:
         async def _bounded_scrape(dom: str, meta: Dict[str, Any]) -> List[Dict[str, Any]]:
             async with sem:
-                return await _scrape_domain_contacts(
-                    dom, meta, default_title=default_title, hunter_key=hunter_key, client=shared_client
-                )
+                try:
+                    return await asyncio.wait_for(
+                        _scrape_domain_contacts(
+                            dom, meta, default_title=default_title, hunter_key=hunter_key, client=shared_client
+                        ),
+                        timeout=7.5,
+                    )
+                except Exception:
+                    return []
 
         batches = await asyncio.gather(
-            *[_bounded_scrape(dom, meta) for dom, meta in list(domain_meta.items())[:10]]
+            *[_bounded_scrape(dom, meta) for dom, meta in list(domain_meta.items())[:domain_cap]]
         )
     leads: List[Dict[str, Any]] = []
     for sub in batches:
@@ -636,24 +830,27 @@ async def discover_leads_hybrid(
     byok_keys: Optional[Dict[str, str]] = None,
     seed_domains: Optional[List[str]] = None,
     limit: int = 25,
+    source_urls: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     settings = get_settings()
     byok = byok_keys or {}
     apollo_key = byok.get("apollo_api_key") or settings.APOLLO_API_KEY
     hunter_key = byok.get("hunter_api_key") or settings.HUNTER_API_KEY
 
-    query_spec = translate_icp_to_queries(icp_blueprint)
+    own_domains = extract_own_domains(business_summary, source_urls)
+    audience_mode, audience_notice = detect_audience_scope(icp_blueprint, business_summary)
+    query_spec = translate_icp_to_queries(icp_blueprint, audience_mode=audience_mode)
     collected: List[Dict[str, Any]] = []
     sources_used: List[str] = []
 
-    # 1. Apollo API (when configured)
-    if apollo_key:
+    # 1. Apollo API (when configured for B2B)
+    if apollo_key and audience_mode == "B2B":
         apollo_leads = await _fetch_apollo_leads(apollo_key, query_spec, limit)
         if apollo_leads:
             collected.extend(apollo_leads)
             sources_used.append("apollo")
 
-    # 2. AI Problem-Solution Prospect Matching + Free GitHub/HN Open Search + Live Web/MX Verification
+    # 2. AI Buyer/Partner Matching + Open Search (skip startup/product directories when targeting student/community partners)
     if len(collected) < limit:
         remaining = limit - len(collected)
         ai_companies: List[Dict[str, Any]] = []
@@ -663,17 +860,45 @@ async def discover_leads_hybrid(
                 business_summary=business_summary or {},
                 byok_keys=byok,
                 count=min(remaining, 10),
+                own_domains=own_domains,
+                audience_mode=audience_mode,
             )
-            gh_task = _discover_github_companies(query_spec, limit=3)
-            hn_task = _discover_hn_companies(query_spec, limit=3)
-            cb_task = _discover_clearbit_companies(query_spec, limit=3)
-            osm_task = _discover_osm_local_companies(query_spec, limit=2)
-            ai_res, gh_res, hn_res, cb_res, osm_res = await asyncio.gather(
-                ai_task, gh_task, hn_task, cb_task, osm_task
-            )
+            if audience_mode == "B2B":
+                gh_task = _discover_github_companies(query_spec, limit=3)
+                hn_task = _discover_hn_companies(query_spec, limit=3)
+                cb_task = _discover_clearbit_companies(query_spec, limit=3)
+                osm_task = _discover_osm_local_companies(query_spec, limit=2)
+                ai_res, gh_res, hn_res, cb_res, osm_res = await asyncio.gather(
+                    ai_task, gh_task, hn_task, cb_task, osm_task
+                )
+            else:
+                ai_res = await ai_task
+                gh_res, hn_res, cb_res, osm_res = [], [], [], []
+
+            def _keep_filtered(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+                return [
+                    it
+                    for it in items
+                    if not is_excluded_target_domain(
+                        it.get("domain", ""),
+                        company_name=it.get("company_name", ""),
+                        match_reason=it.get("match_reason", ""),
+                        own_domains=own_domains,
+                        icp_blueprint=icp_blueprint,
+                        business_summary=business_summary,
+                        audience_mode=audience_mode,
+                    )
+                ]
+
+            ai_res = _keep_filtered(ai_res)
+            gh_res = _keep_filtered(gh_res)
+            hn_res = _keep_filtered(hn_res)
+            cb_res = _keep_filtered(cb_res)
+            osm_res = _keep_filtered(osm_res)
+
             if ai_res:
                 ai_companies.extend(ai_res)
-                sources_used.append("ai_problem_match")
+                sources_used.append("ai_partner_match" if audience_mode != "B2B" else "ai_problem_match")
             if gh_res:
                 ai_companies.extend(gh_res)
                 sources_used.append("github_api")
@@ -693,6 +918,10 @@ async def discover_leads_hybrid(
             ai_companies=ai_companies,
             hunter_key=hunter_key,
             max_results=remaining,
+            own_domains=own_domains,
+            icp_blueprint=icp_blueprint,
+            business_summary=business_summary,
+            audience_mode=audience_mode,
         )
         if web_leads:
             collected.extend(web_leads)
@@ -708,7 +937,7 @@ async def discover_leads_hybrid(
         seen.add(em)
         deduped.append(item)
 
-    enrich_sem = asyncio.Semaphore(3)
+    enrich_sem = asyncio.Semaphore(5)
     radar_cache: Dict[str, Dict[str, Any]] = {}
 
     async def _enrich(lead: Dict[str, Any]) -> Dict[str, Any]:
@@ -719,9 +948,15 @@ async def discover_leads_hybrid(
             raw_html = enr.pop("raw_html_head", "") if isinstance(enr, dict) else ""
             if dom:
                 if dom not in radar_cache:
-                    radar_cache[dom] = await run_company_signal_radar(
-                        dom, company_name=lead.get("company_name") or "", html=raw_html, include_aeo=True
-                    )
+                    try:
+                        radar_cache[dom] = await asyncio.wait_for(
+                            run_company_signal_radar(
+                                dom, company_name=lead.get("company_name") or "", html=raw_html, include_aeo=True
+                            ),
+                            timeout=5.0,
+                        )
+                    except Exception:
+                        radar_cache[dom] = {"domain": dom, "evidence_ledger": [], "signals_summary": ""}
                 radar = radar_cache[dom]
             else:
                 radar = {}
@@ -778,5 +1013,7 @@ async def discover_leads_hybrid(
     return {
         "query_spec": query_spec,
         "sources_used": sources_used,
+        "audience_mode": audience_mode,
+        "audience_notice": audience_notice,
         "leads": deduped,
     }

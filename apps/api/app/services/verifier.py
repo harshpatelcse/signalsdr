@@ -198,7 +198,7 @@ def fingerprint_mx_provider(mx_hosts: List[str]) -> Dict[str, Any]:
 async def check_gravatar_exists(email: str) -> bool:
     digest = hashlib.md5(email.strip().lower().encode("utf-8")).hexdigest()
     try:
-        async with httpx.AsyncClient(timeout=3.0) as client:
+        async with httpx.AsyncClient(timeout=2.0) as client:
             resp = await client.get(f"https://en.gravatar.com/{digest}.json")
             return resp.status_code == 200
     except Exception:
@@ -207,7 +207,7 @@ async def check_gravatar_exists(email: str) -> bool:
 
 async def check_openpgp_exists(email: str) -> bool:
     try:
-        async with httpx.AsyncClient(timeout=3.0) as client:
+        async with httpx.AsyncClient(timeout=2.0) as client:
             resp = await client.get(
                 "https://keys.openpgp.org/vks/v1/by-email/" + email.strip().lower(),
                 follow_redirects=True,
@@ -219,7 +219,7 @@ async def check_openpgp_exists(email: str) -> bool:
 
 async def check_github_email_exists(email: str) -> bool:
     try:
-        async with httpx.AsyncClient(timeout=3.5) as client:
+        async with httpx.AsyncClient(timeout=2.5) as client:
             resp = await client.get(
                 "https://api.github.com/search/users",
                 params={"q": f"{email.strip().lower()} in:email", "per_page": 1},
@@ -234,15 +234,15 @@ async def check_github_email_exists(email: str) -> bool:
 
 async def lookup_mx_hosts(domain: str) -> List[str]:
     resolver = dns.asyncresolver.Resolver()
-    resolver.timeout = 4.0
-    resolver.lifetime = 5.0
+    resolver.timeout = 2.5
+    resolver.lifetime = 3.0
     try:
-        answers = await resolver.resolve(domain, "MX", lifetime=5.0)
+        answers = await resolver.resolve(domain, "MX", lifetime=3.0)
         sorted_mx = sorted(answers, key=lambda r: int(r.preference))
         return [str(r.exchange).rstrip(".") for r in sorted_mx if str(r.exchange).strip(".")]
     except (dns.exception.DNSException, Exception):
         try:
-            a_answers = await resolver.resolve(domain, "A", lifetime=4.0)
+            a_answers = await resolver.resolve(domain, "A", lifetime=2.5)
             if a_answers:
                 return [domain]
         except Exception:
@@ -252,7 +252,7 @@ async def lookup_mx_hosts(domain: str) -> List[str]:
 
 async def _smtp_rcpt_probe(mx_host: str, target_email: str, probe_domain: str) -> Tuple[str, str]:
     try:
-        smtp = aiosmtplib.SMTP(hostname=mx_host, port=25, timeout=2.5, use_tls=False)
+        smtp = aiosmtplib.SMTP(hostname=mx_host, port=25, timeout=1.8, use_tls=False)
         await smtp.connect()
         await smtp.ehlo("verify.signalsdr.local")
         await smtp.mail("verify@signalsdr.local")

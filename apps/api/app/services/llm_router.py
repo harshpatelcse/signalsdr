@@ -245,7 +245,7 @@ async def _call_cloudflare_ai(
         "temperature": temperature,
         "max_tokens": max_tokens,
     }
-    async with httpx.AsyncClient(timeout=45.0) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(18.0, connect=4.0)) as client:
         resp = await client.post(url, headers=headers, json=payload)
         if resp.status_code in (429, 500, 502, 503, 504):
             raise RuntimeError(f"Cloudflare AI HTTP {resp.status_code}: {resp.text[:200]}")
@@ -278,7 +278,10 @@ async def _call_openrouter_direct(
         # Prevent free reasoning models from exhausting max_tokens before emitting JSON
         payload["reasoning"] = {"effort": "low"}
 
-    async with httpx.AsyncClient(timeout=18.0) as client:
+    import time
+
+    started_at = time.monotonic()
+    async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=4.0)) as client:
         for attempt in range(2 if model_id.startswith("stealth/") else 1):
             resp = await client.post("https://openrouter.ai/api/v1/chat/completions", headers=headers, json=payload)
             if resp.status_code in (429, 500, 502, 503, 504):
@@ -294,7 +297,7 @@ async def _call_openrouter_direct(
             content = ((choices[0].get("message") or {}).get("content") or "").strip() if choices else ""
             if content:
                 return content
-            if attempt == 0 and model_id.startswith("stealth/"):
+            if attempt == 0 and model_id.startswith("stealth/") and (time.monotonic() - started_at) < 5.0:
                 await asyncio.sleep(0.2)
                 continue
         raise ValueError(f"{candidate.provider_id} returned empty completion content")
@@ -319,7 +322,7 @@ async def _call_single_provider(
         "api_key": candidate.api_key,
         "temperature": temperature,
         "max_tokens": max_tokens,
-        "timeout": 20,
+        "timeout": 14,
         "num_retries": 0,
     }
     if response_format and (
@@ -335,11 +338,15 @@ async def _call_single_provider(
 
 
 def _is_retryable_provider_error(exc: Exception) -> bool:
+    if isinstance(exc, (httpx.TimeoutException, asyncio.TimeoutError, TimeoutError)):
+        return True
+    if "timeout" in type(exc).__name__.lower():
+        return True
     msg = str(exc).lower()
     status_code = getattr(exc, "status_code", None)
     if status_code in (404, 429, 500, 502, 503, 504):
         return True
-    needles = ("429", "rate limit", "rate_limit", "quota", "too many requests", "timeout", "503", "502", "model_not_found")
+    needles = ("429", "rate limit", "rate_limit", "quota", "too many requests", "timeout", "timed out", "503", "502", "model_not_found")
     return any(n in msg for n in needles)
 
 
@@ -510,9 +517,12 @@ async def analyze_context_and_generate_questions(
     system = (
         "You are an elite B2B GTM strategist and AI Sales Development Representative architect. "
         "Analyze the user's business context, extract a crisp business profile summary, perform a gap analysis "
-        "against required ICP fields (Target Industry, Company Size, Geography, Buyer Persona / Job Titles, "
-        "Primary Pain Point, Proof / Case Study, Desired CTA), and ask ONLY 4 to 7 sharp, non-redundant "
-        "cross-questions to lock down the ICP and messaging angles."
+        "against required ICP fields (Target Buyer Industry / Partner Organization Type, Company Size, Geography, "
+        "Buyer Persona / Decision-Maker Job Titles, Primary Pain Point, Proof / Case Study, Desired CTA), and ask ONLY "
+        "4 to 7 sharp, non-redundant cross-questions to lock down the ICP and messaging angles. "
+        "CRITICAL: Distinguish B2B buyers from B2C end-users. SignalSDR discovers B2B organizations/domains (not personal @gmail consumers). "
+        "If the product serves individual end-users like students, learners, or job seekers, include a question clarifying which "
+        "B2B distribution partners or organizations to target (e.g. University CS Departments, Student Coding Clubs, Hackathons, Bootcamps, or Employer L&D teams)."
     )
     user = f"""
 Analyze this business context and output JSON with this exact schema:
@@ -561,11 +571,15 @@ async def synthesize_icp_blueprint(
 ) -> Dict[str, Any]:
     system = (
         "You are a precision B2B outbound strategist. Synthesize the business summary and the user's "
-        "cross-question answers into a locked, actionable Ideal Customer Profile (ICP) & Value Proposition Blueprint."
+        "cross-question answers into a locked, actionable Ideal Customer Profile (ICP) & Value Proposition Blueprint. "
+        "CRITICAL RULES: "
+        "1. target_industries and search_keywords MUST describe the BUYER or PARTNER ORGANIZATIONS who will receive outreach — NEVER the sender's own product category or direct competitors. "
+        "2. If the user targets individual end-users (e.g. CS students, consumers, job seekers, freelancers), set audience_mode to 'B2B2C_PARTNERS' (or 'B2C_INDIVIDUAL'), pivot target_industries & buyer_personas to real B2B distribution partners/institutions (e.g. University CS Departments, Student Developer Clubs, Hackathons, Coding Bootcamps, Career Centers) instead of competing platforms, and list competitor categories in excluded_competitor_keywords."
     )
     user = f"""
 Output strict JSON matching this schema:
 {{
+  "audience_mode": "B2B | B2B2C_PARTNERS | B2C_INDIVIDUAL",
   "target_industries": ["string"],
   "company_size": {{
     "min_employees": 10,
@@ -582,7 +596,8 @@ Output strict JSON matching this schema:
   ],
   "tone_of_voice": "Direct | Consultative | Casual",
   "desired_cta": "string",
-  "search_keywords": ["string"]
+  "search_keywords": ["string"],
+  "excluded_competitor_keywords": ["string"]
 }}
 
 BUSINESS SUMMARY:

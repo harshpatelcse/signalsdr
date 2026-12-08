@@ -605,3 +605,128 @@ def test_timezone_inference_and_icp_fit_scorer():
         verification_confidence=95,
     )
     assert fit >= 80
+
+
+def test_llm_timeout_triggers_retryable_circuit_and_autopilot_async_schema():
+    import asyncio
+    from app.routers.campaigns import AutopilotCampaignRequest
+    from app.services.llm_router import _is_retryable_provider_error
+    from app.workers import q_llm_batch
+
+    assert _is_retryable_provider_error(httpx.ReadTimeout("")) is True
+    assert _is_retryable_provider_error(asyncio.TimeoutError()) is True
+    assert hasattr(q_llm_batch, "json")
+
+    req = AutopilotCampaignRequest(seed_domains=["acme.io"], lead_limit=5, auto_launch=True, async_mode=True)
+    assert req.async_mode is True
+
+
+@pytest.mark.asyncio
+async def test_execute_autopilot_pipeline_updates_job_stages():
+    from app.core.security import AuthContext
+    from app.routers.campaigns import AutopilotCampaignRequest, _execute_autopilot_pipeline
+
+    stages = []
+
+    async def fake_update_job_status(job_id, status, processed_items=None, total_items=None, result_meta=None, error_message=None):
+        stages.append((status, processed_items, (result_meta or {}).get("stage")))
+
+    async def fake_discover(**kwargs):
+        return {"inserted": 3, "discovered": 3}
+
+    async def fake_drafts(**kwargs):
+        return {"drafts_count": 6}
+
+    auth = AuthContext(user_id="u-1", workspace_id="ws-1", email="test@acme.io")
+    payload = AutopilotCampaignRequest(seed_domains=["acme.io"], lead_limit=5, auto_launch=True, async_mode=True)
+
+    with (
+        patch("app.routers.campaigns.update_job_status", side_effect=fake_update_job_status),
+        patch("app.routers.campaigns.discover_campaign_leads", side_effect=fake_discover),
+        patch("app.routers.campaigns.generate_campaign_drafts", side_effect=fake_drafts),
+    ):
+        res = await _execute_autopilot_pipeline(
+            campaign_id="camp-1",
+            campaign_name="Acme Autopilot",
+            lead_count=0,
+            draft_count=0,
+            active_inboxes=0,
+            payload=payload,
+            auth=auth,
+            job_id="job-1",
+        )
+
+    assert res["drafts_generated"] == 6
+    assert res["needs_inbox"] is True
+    assert stages == [
+        ("RUNNING", 0, "leads"),
+        ("RUNNING", 1, "drafts"),
+        ("RUNNING", 2, "launch"),
+        ("COMPLETED", 3, "completed"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_b2c_student_audience_pivot_excludes_edtech_competitors_and_directory_hello_fallback():
+    from app.services.lead_discovery import (
+        _open_source_web_discovery,
+        _scrape_domain_contacts,
+        detect_audience_scope,
+        extract_own_domains,
+        is_excluded_target_domain,
+    )
+
+    icp = {
+        "target_industries": ["Computer Science Education"],
+        "buyer_personas": ["CS Students", "College Undergraduates"],
+        "geographies": ["Worldwide"],
+        "excluded_competitor_keywords": ["online course marketplace", "MOOC"],
+    }
+    bs = {
+        "company_name": "SkillBun",
+        "product_summary": "AI coding roadmaps, quizzes, and tutorials for CS students.",
+        "website": "https://skillbun.tech",
+    }
+
+    mode, notice = detect_audience_scope(icp, bs)
+    assert mode == "B2B2C_PARTNERS"
+    assert "does not scrape personal" in notice
+
+    own = extract_own_domains(bs, ["https://skillbun.tech"])
+    assert "skillbun.tech" in own
+    assert is_excluded_target_domain("skillbun.tech", "SkillBun", "", own, icp, bs, mode) is True
+    assert is_excluded_target_domain("codecademy.com", "Codecademy", "", own, icp, bs, mode) is True
+    assert is_excluded_target_domain("coursera.org", "Coursera", "", own, icp, bs, mode) is True
+    assert is_excluded_target_domain("khanacademy.org", "Khan Academy", "", own, icp, bs, mode) is True
+    assert is_excluded_target_domain("hackmit.org", "HackMIT", "Student hackathon organization", own, icp, bs, mode) is False
+
+    # Directory hits (from_ai=False) without published email must NOT invent hello@domain
+    class BlankResp:
+        status_code = 200
+        text = "<html><body><h1>Welcome</h1></body></html>"
+
+    class BlankClient:
+        async def get(self, url, headers=None):
+            return BlankResp()
+
+    with patch("app.services.lead_discovery.lookup_mx_hosts", return_value=["aspmx.l.google.com"]):
+        dir_leads = await _scrape_domain_contacts(
+            "coursera.org",
+            {"company_name": "Coursera", "from_ai": False, "from_directory": True},
+            default_title="Head of Growth",
+            client=BlankClient(),
+        )
+    assert dir_leads == []
+
+    # Verify _open_source_web_discovery preserves from_ai=False on directory entries
+    with (
+        patch("app.services.lead_discovery.lookup_mx_hosts", return_value=["aspmx.l.google.com"]),
+        patch("app.services.lead_discovery._scrape_domain_contacts", return_value=[]) as mock_scrape,
+    ):
+        await _open_source_web_discovery(
+            query_spec={"titles": ["Founder"], "web_queries": []},
+            seed_domains=[],
+            ai_companies=[{"company_name": "DirCo", "domain": "dirco.io", "from_ai": False}],
+            max_results=5,
+        )
+    assert mock_scrape.call_args.args[1]["from_ai"] is False

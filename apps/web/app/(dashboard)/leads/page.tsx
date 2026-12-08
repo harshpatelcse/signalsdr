@@ -99,10 +99,12 @@ export default function LeadsPage() {
         {
           method: "POST",
           body: JSON.stringify({ seed_domains: seeds, limit: discoverLimit }),
+          preferDirect: true,
         }
       );
       setFeedback(
-        `Discovered ${res.discovered} prospects (${(res.sources_used || []).join(", ") || "web"}): ${res.inserted} inserted, ${res.invalid_flagged} invalid filtered.`
+        `Discovered ${res.discovered} prospects (${(res.sources_used || []).join(", ") || "web"}): ${res.inserted} inserted, ${res.invalid_flagged} invalid filtered.` +
+          (res.audience_notice ? ` Note: ${res.audience_notice}` : "")
       );
       await fetchLeads(selectedCampaignId, search, verFilter);
     } catch (err: any) {
@@ -131,6 +133,7 @@ export default function LeadsPage() {
           method: "POST",
           body: form,
           isFormData: true,
+          preferDirect: true,
         }
       );
       setFeedback(
@@ -152,7 +155,7 @@ export default function LeadsPage() {
     try {
       const res = await apiRequest<{ verified: number }>(
         `/api/v1/campaigns/${selectedCampaignId}/leads/verify`,
-        { method: "POST" }
+        { method: "POST", preferDirect: true }
       );
       setFeedback(`Verified ${res.verified} lead email addresses via MX/SMTP checks.`);
       await fetchLeads(selectedCampaignId, search, verFilter);

@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, pollBackgroundJob } from "@/lib/api";
 import { trackEvent } from "@/lib/analytics";
 
 interface CrossQuestion {
@@ -90,6 +90,7 @@ function OnboardingWorkflow() {
         method: "POST",
         body: form,
         isFormData: true,
+        preferDirect: true,
       });
       hydrateProfile(res);
       setProfiles((prev) => [res, ...prev.filter((p) => p.id !== res.id)]);
@@ -115,6 +116,7 @@ function OnboardingWorkflow() {
       const res = await apiRequest<any>(`/api/v1/context/${activeProfile.id}/answer`, {
         method: "POST",
         body: JSON.stringify({ answers: qaPairs, lock_immediately: false }),
+        preferDirect: true,
       });
       setActiveProfile(res);
       setIcpDraft(res.icp_blueprint);
@@ -139,6 +141,7 @@ function OnboardingWorkflow() {
       const locked = await apiRequest<any>(`/api/v1/context/${activeProfile.id}/answer`, {
         method: "POST",
         body: JSON.stringify({ answers: qaPairs, lock_immediately: true }),
+        preferDirect: true,
       });
       const companyName =
         locked.business_summary?.company_name && locked.business_summary.company_name !== "Unknown"
@@ -151,10 +154,14 @@ function OnboardingWorkflow() {
           name: `${companyName} — Autonomous Outbound`,
         }),
       });
-      await apiRequest<any>(`/api/v1/campaigns/${camp.id}/autopilot`, {
+      const autoStart = await apiRequest<any>(`/api/v1/campaigns/${camp.id}/autopilot`, {
         method: "POST",
-        body: JSON.stringify({ lead_limit: 5, auto_launch: true }),
+        body: JSON.stringify({ lead_limit: 5, auto_launch: true, async_mode: true }),
+        preferDirect: true,
       });
+      if (autoStart?.mode === "async" && autoStart?.job_id) {
+        await pollBackgroundJob(autoStart.job_id);
+      }
       router.push(`/campaigns/${camp.id}`);
     } catch (err: any) {
       setError(err.message || "Auto-finish failed.");

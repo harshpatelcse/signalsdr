@@ -197,7 +197,7 @@ def _html_to_clean_markdown(html: str, base_url: str = "") -> Tuple[str, Dict[st
     return md, meta
 
 
-async def _fetch_with_httpx(url: str, timeout: float = 12.0) -> Optional[str]:
+async def _fetch_with_httpx(url: str, timeout: float = 8.0) -> Optional[str]:
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -215,7 +215,7 @@ async def _fetch_with_httpx(url: str, timeout: float = 12.0) -> Optional[str]:
     return None
 
 
-async def _fetch_with_jina_reader(url: str, timeout: float = 15.0) -> Optional[str]:
+async def _fetch_with_jina_reader(url: str, timeout: float = 9.0) -> Optional[str]:
     """Zero-cost fallback via r.jina.ai for heavily JS-rendered SPAs when Playwright isn't available."""
     try:
         async with httpx.AsyncClient(follow_redirects=True, timeout=timeout) as client:
@@ -278,7 +278,7 @@ async def crawl_website_to_markdown(url: str, max_subpages: int = 3) -> Dict[str
 
     sublinks = (meta.get("discovered_links") or [])[:max_subpages]
     if sublinks:
-        sub_htmls = await asyncio.gather(*[_fetch_with_httpx(link, timeout=8.0) for link in sublinks])
+        sub_htmls = await asyncio.gather(*[_fetch_with_httpx(link, timeout=5.0) for link in sublinks])
         for link, sub_html in zip(sublinks, sub_htmls):
             if not sub_html:
                 continue
